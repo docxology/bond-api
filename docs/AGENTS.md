@@ -12,6 +12,7 @@ constraint for agents working in this package, not a suggestion.
 | `README.md` | Quick navigation index |
 | `AGENTS.md` | This index |
 | `agent_instructions.md` | Behavioral constraints (read-first priority) |
+| [API index](api/README.md) | Export inventory and interface contracts |
 | `architecture.md` | Module-by-module architecture, layer boundaries, key flows, and how the reference film implements the contract |
 | `testing_philosophy.md` | Zero-mock policy, coverage mechanics, non-vacuous gate discipline, test inventory |
 
