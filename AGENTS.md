@@ -30,7 +30,7 @@ scope you are changing.
    environment-derived token — a different interpreter changes those bytes by
    design.
 7. **Quality gates.** `uv run --extra dev pytest tests/ --cov=src --cov-fail-under=90`
-   plus `uv run --extra dev ruff check src/ scripts/ films/` and
+   plus the [Ruff check with the pinned Template configuration](docs/runbook.md#verify-the-package) and
    `uv run --extra dev mypy src/ scripts/ films/` must all pass.
 8. **A gate must be able to fail.** Any check added here needs an input that
    makes it fail, supplied in a test: inventory scans assert a non-empty scan
@@ -119,8 +119,9 @@ grep -nE "^(from|import) infrastructure" src/bond_api/*.py || echo "Clean"
 rg -n "template[_]code_project" . || echo "Clean"
 
 # 5. Code quality (lint, format, types)
-uv run --extra dev ruff check src/ scripts/ films/ tests/
-uv run --extra dev ruff format --check src/ scripts/ films/ tests/
+: "${BOND_RUNNER:?Set the pinned Template checkout path from docs/runbook.md}"
+uv run --extra dev ruff check --config "$BOND_RUNNER/pyproject.toml" src/ scripts/ films/ tests/
+uv run --extra dev ruff format --config "$BOND_RUNNER/pyproject.toml" --check src/ scripts/ films/ tests/
 uv run --extra dev mypy src/ scripts/ films/
 
 # 6. Manuscript tokens hydrate strictly (an unresolved token exits non-zero)

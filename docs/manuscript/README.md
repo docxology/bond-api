@@ -14,5 +14,6 @@ evidence, and reproducibility contract for the frozen mission protocol
 
 [Configuration](config.yaml) provides metadata and protocol variables.
 The [example configuration](config.yaml.example), [preamble](preamble.md),
-and [syntax guide](SYNTAX.md) support manuscript edits. Follow the
-[runbook](../runbook.md) to hydrate, render, and validate the manuscript.
+and [syntax guide](SYNTAX.md) support manuscript edits. Use the
+[pinned Template revision](https://github.com/docxology/template/tree/87704feae0a4490ef7dad9c931d268e8c30273c2)
+and follow the [runbook](../runbook.md) to hydrate, render, and validate.
