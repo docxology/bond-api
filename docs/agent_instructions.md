@@ -153,8 +153,9 @@ grep -nE "^(from|import) infrastructure" src/bond_api/*.py || echo "Clean"
 # 4. No leftover exemplar scaffold strings (bracket split keeps this doc from matching itself)
 rg -n "template[_]code_project" . || echo "Clean"
 
-# 5. Ruff and mypy clean on src/, scripts/, films/
-uv run --extra dev ruff check src/ scripts/ films/
+# 5. Ruff with the pinned configuration from runbook.md, then mypy
+: "${BOND_RUNNER:?Set the pinned Template checkout path from docs/runbook.md}"
+uv run --extra dev ruff check --config "$BOND_RUNNER/pyproject.toml" src/ scripts/ films/
 uv run --extra dev mypy src/ scripts/ films/
 ```
 
