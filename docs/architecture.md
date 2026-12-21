@@ -154,7 +154,13 @@ consumes: the count in the prose is derived from this tuple, never typed.
 
 The only module that touches YAML and the filesystem for configuration.
 
+- The [package API index](api/README.md) documents the exported
+  `MANUSCRIPT_IDENTITY`.
 - `load_manuscript_config(path=None)` — loads and validates `config.yaml`.
+- [`require_manuscript_date(paper)`](../src/bond_api/manuscript_variables.py)
+  returns `paper.date` after trimming whitespace. It raises `ValueError` for
+  a missing, blank, or non-string value, or a string that does not match the
+  `YYYY-MM-DD` format.
 - `read_coverage_floor(pyproject_path=None)` — parses `fail_under` out of
   `[tool.coverage.report]`. The manuscript therefore quotes the gate that
   actually runs; a missing declaration raises rather than defaulting.
