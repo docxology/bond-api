@@ -2,12 +2,9 @@
 
 ## Overview
 
-BOND-API is a single-purpose package: freeze the mission protocol and ship the
-machinery that makes it usable. It is Layer 1 of the BOND suite — every film
-package implements this contract and every coordinator consumes it, so the
-cost of a breaking change here is multiplied by the size of the fleet.
-
-The dependency arrow is one-directional and never bends:
+BOND-API defines the shared provider protocol and the package tools that
+implement it. Provider packages and scripts depend on `src/bond_api/`.
+Tests exercise the package and the bundled fixture.
 
 ```
 scripts/  ──▶  src/bond_api/  ◀──  films/<slug>/mission.py
@@ -15,21 +12,22 @@ scripts/  ──▶  src/bond_api/  ◀──  films/<slug>/mission.py
 tests/  ────────────┘  (+ films/)
 ```
 
-`src/bond_api/` imports nothing from `scripts/`, `films/`, `tests/`, or
-`infrastructure.*`. Its only third-party dependency is `pyyaml`, and only in
-the config adapter — the protocol core itself is stdlib-only, so a film can
-implement the contract in any Python environment.
+The project declares Python 3.11 or newer and one third-party runtime
+dependency, PyYAML. The manuscript config adapter uses it. The protocol
+module uses the standard library. See the [project metadata](../pyproject.toml)
+and [package API index](api/README.md).
 
 ## Module-by-module
 
 ### `src/bond_api/protocol.py` — the frozen contract
 
-The single file the whole suite is coded against. Nothing here changes except
-through a versioned migration.
+The module defines the shared record shapes and provider method signatures.
+See the [compatibility discussion](manuscript/04_conclusion.md) for the
+distinction between stable declarations and tightened validation.
 
 | Symbol | What it is |
 |---|---|
-| `Asset(kind, name, payload)` | A typed, named artifact attached to a brief. `payload` is deliberately untyped: any JSON-serializable value. |
+| `Asset(kind, name, payload)` | A typed, named artifact attached to a brief. `payload` is untyped at construction. Encoding applies the wire rules below. |
 | `Constraint(kind, detail)` | A declared mission constraint (e.g. `determinism`). |
 | `Finding(label, detail)` | One recon observation. |
 | `Step(name, action, params)` | One plan step; `params` is a plain dict. |
@@ -45,74 +43,70 @@ through a versioned migration.
 | `protocol_surface()` | Deterministic inventory of the surface (identity, sorted dataclass names, provider flow). Manuscript tokens and preflight read this instead of hardcoding names. |
 | `MISSION_FLOW`, `IDENTITY`, `CODENAME` | Constants; `MISSION_FLOW` is the canonical stage order. |
 
-Every dataclass is `frozen=True` and validates in `__post_init__` through the
-private helpers `_require`, `_require_non_empty`, `_require_tuple_of`, and
-`_require_number`. Validation raises `ValueError` at construction, so an
-invalid protocol object cannot exist — downstream code never re-checks.
+The protocol dataclasses are frozen and validate their declared invariants at
+construction. Freezing a dataclass leaves mutable field values mutable.
+`Provenance` requires nonblank `package_version` and `input_hash` strings, a
+nonnegative non-boolean integer `seed`, and a finite nonnegative
+non-boolean number for `wall_time_s`. Violations raise `ValueError`.
+[Protocol source](../src/bond_api/protocol.py)
 
-Two deliberate design notes live in this module:
+`run_mission()` calls `brief()` without arguments and passes the resulting
+brief to `plan()`. It also calls `recon(request)` and discards the returned
+report. Call the stages directly if the caller needs that report. Any
+cross-call state belongs to the provider. The composition helper runs one
+provider in process. Scheduling and coordination are outside the package.
 
-- **`run_mission` executes recon but does not thread its report into `plan`.**
-  The frozen signature is `plan(brief) -> MissionPlan`. A film needing recon
-  evidence while planning carries it itself; callers who want the report drive
-  the five stages directly (see `scripts/demo_mission.py`).
-- **Protocol objects are values, not dict keys.** Hashability follows Python's
-  rules — an instance holding a mutable `payload` is unhashable. Compare by
-  value; do not key dictionaries on them.
+Discovery uses `isinstance(provider, MissionProvider)` to check for the
+required members. It does not check signature compatibility, behavior,
+purity, or determinism. Typed clients can use static signature checking.
+Replaying a stage safely depends on the provider's behavior.
 
 ### `src/bond_api/serialization.py` — the wire format
 
-Encodes any protocol object (or JSON-safe composite) to plain JSON and back.
-No pickling anywhere, so other languages can consume the format.
+The [serializer](../src/bond_api/serialization.py) encodes exact protocol
+dataclass types and recursive composites of strings, integers, finite floats,
+booleans, `None`, tuples, lists, and dictionaries with string keys. A payload
+dictionary cannot contain the reserved key named by `SERIALIZATION_TAG`.
+An unsupported value can be valid inside an in-process asset but still fail
+encoding. `BriefReport` and other non-protocol dataclasses, callables, and
+handlers are outside the wire domain.
 
-- `to_dict` / `from_dict` — dict-level encode/decode.
-- `to_json` / `from_json` — text-level; `to_json` is key-sorted with fixed
-  indentation, so identical objects produce byte-identical text.
-  `from_json(text, expected=Type)` additionally asserts the decoded type.
-- `SERIALIZATION_TAG` — the single reserved key (`__bond_type__`), published
-  so docs, manuscript tokens, and downstream layers bind to the live value
-  instead of repeating a string literal.
-- `SerializationError` — raised for non-string dict keys, dicts carrying the
-  reserved key, unsupported payload types, dataclasses that are not exactly a
-  protocol type (including one whose `__name__` shadows one), unknown tags,
-  malformed container encodings, and missing fields.
-
-Encoding rules worth knowing before writing a film:
-
-- `tuple` and `list` carry explicit tags so container types survive a
-  round-trip exactly.
-- A payload dict must not itself use the reserved key, and this is **enforced
-  at encode time**: `to_json`/`to_dict` raise on such a dict. They previously
-  encoded it, and the decoder then read it back as a tuple, list, or protocol
-  object — a dict silently becoming something else, with `decoded == original`
-  quietly false.
-- The protocol-type check is on class **identity**. A subclass, or an
-  unrelated dataclass whose `__name__` shadows a protocol type, is rejected.
-  The check was previously a string-name comparison, so a name-shadowing class
-  encoded under the shadowed tag and decoded back as the real protocol type
-  with its extra fields dropped.
+- `to_dict` requires a value with a dictionary encoding. `from_dict` decodes
+  that representation. `to_json` accepts the full encodable domain and emits
+  sorted keys with fixed indentation.
+- `from_json(text, expected=Type)` checks the decoded value with `isinstance`.
+  It rejects invalid JSON, including explicit non-finite literals.
+- Tuple and list tags preserve container types. The decoder rejects unknown
+  tags, malformed tagged containers, and missing declared fields.
+  Protocol constructors run when records are decoded. Constructor validation
+  can therefore raise `ValueError` independently of `SerializationError`.
+- Encoding rejects non-finite floats independently of the constructor's
+  timing check. Protocol dataclasses must match the exact recognized class;
+  subclasses and unrelated dataclasses with a matching name are rejected.
 
 ### `src/bond_api/discovery.py` — finding films
 
 The convention: a film package is a **top-level importable module named by its
 slug** containing `mission.py` that exposes a `MissionProvider` class.
 
-- `load_provider(slug, search_paths=...)` — strict. Validates the slug against
-  a module-name regex, temporarily prepends the search paths to `sys.path`,
-  imports `<slug>.mission`, instantiates the provider, binds `film` to the
-  slug when the provider declares none, then verifies the structural protocol
-  with `isinstance`. Binding must precede the check because `film` is part of
-  the checkable surface. Any failure raises `DiscoveryError`.
-- `discover(slugs=..., search_paths=...)` — tolerant. Autodetects candidate
-  slugs (directories containing `mission.py`) or takes an explicit list, and
-  skips slugs that fail so one broken film cannot hide the rest. An unlistable
-  search-path entry is skipped, never fatal.
-- `DiscoveryError` — the single failure type for this module.
+- `load_provider(slug, search_paths=...)` validates the slug and paths before
+  importing and constructing the selected provider. It binds a missing
+  `film` value to the slug before checking the structural protocol, and
+  rejects a conflicting declaration. It reports discovery failures as
+  `DiscoveryError` and wraps `ImportError`. Other exceptions raised while
+  importing the module can propagate.
+- `discover(slugs=..., search_paths=...)` validates paths before loading any
+  provider. It iterates the supplied slugs or scans for directories
+  containing `mission.py` and tries the sorted candidates. It skips
+  candidates that raise `DiscoveryError`.
+- Both functions reject an explicit missing path or non-directory with
+  `DiscoveryError`. With the default `sys.path`, non-directory entries are
+  filtered out. During automatic discovery, a directory that passed path
+  validation is skipped if listing it raises `OSError`.
 
-`sys.path` is restored in a `finally` block. The one tolerated exception — a
-film that rewrote `sys.path` itself during import, leaving nothing to remove —
-is commented at the call site and covered by a test that writes exactly such a
-film.
+`load_provider()` removes its temporary `sys.path` additions in a
+`finally` block and tolerates an addition the imported module already
+removed. [Discovery source](../src/bond_api/discovery.py)
 
 ### `src/bond_api/registry.py` — holding what was found
 
@@ -126,14 +120,18 @@ film.
   returns), `lookup`, `drop`, `slugs`, `providers`, plus iteration,
   containment, and length.
 
-Both preserve insertion order, so iteration is deterministic. Both reuse
-`protocol.py`'s validation helpers rather than re-implementing argument
-checks, which is why the modules share one error vocabulary.
+Both preserve insertion order. Lookup and removal raise `KeyError` for
+missing registered items. `GadgetRegistry.register()` validates the
+film string and mapping and stores payloads as supplied.
+`MissionRegistry.register()` checks the provider's nonblank `film`
+string. Discovery performs the separate structural check.
+[Registry source](../src/bond_api/registry.py)
 
 ### `src/bond_api/capabilities.py` — semantics on top of the freeze
 
-Added in Phase 4 to deepen the layer **without** touching the contract. Every
-helper is pure and deterministic.
+These helpers operate on caller-provided values. See the
+[capabilities source](../src/bond_api/capabilities.py) for their inputs
+and return values.
 
 | Helper | Behavior |
 |---|---|
@@ -141,22 +139,26 @@ helper is pure and deterministic.
 | `validate_brief(brief)` | Wraps the above in a `BriefReport` (`.brief`, `.issues`, `.ok`). |
 | `plan_schema_issues(plan, expected_steps=None)` | Duplicate step names, non-string/blank param keys, non-JSON-serializable params, and — when `expected_steps` is given — an exact name-and-order match. |
 | `require_plan_schema(plan, expected_steps=None)` | The same checks, raising `ValueError` on any issue. |
-| `fingerprint(*parts)` | SHA-256 over the canonical JSON encoding of each part, NUL-separated. Pinned to literal golden digests and re-derived in a fresh interpreter (`tests/test_golden_determinism.py`); cross-platform stability is asserted only over the platforms the suite runs on. |
+| `fingerprint(*parts)` | Accepts values supported by `to_json` and propagates `SerializationError` for values the serializer rejects. |
 | `hash_provenance(provenance)` | Fingerprint of all four provenance fields. |
-| `derive_provenance(package_version, seed, inputs, wall_time_s)` | Builds a `Provenance` whose `input_hash` follows from the inputs, so an outcome is auditable without re-running the film. |
+| `derive_provenance(*, package_version, seed, inputs=(), wall_time_s=0.0)` | Builds a `Provenance` record and computes `input_hash` from the supplied inputs. Recomputing that fingerprint requires the same inputs in the same order. |
 | `normalize_lessons(lessons)` | Strip, drop empties, dedupe; first occurrence wins, order preserved. |
-| `normalize_debrief(debrief)` | Re-validates the outcome and returns a new `Debrief` with normalized lessons. Never mutates — frozen dataclasses make that impossible. |
+| `normalize_debrief(debrief)` | Checks that the outcome is a `MissionOutcome` and raises `ValueError` if the check fails. The new `Debrief` reuses that outcome and contains normalized lessons. |
 
 `CAPABILITY_NAMES` is the deterministic inventory the manuscript token map
 consumes: the count in the prose is derived from this tuple, never typed.
 
 ### `src/bond_api/manuscript_variables.py` — the config adapter
 
-The only module that touches YAML and the filesystem for configuration.
+This module reads YAML configuration and writes the hydrated sections.
 
 - The [package API index](api/README.md) documents the exported
-  `MANUSCRIPT_IDENTITY`.
-- `load_manuscript_config(path=None)` — loads and validates `config.yaml`.
+  `MANUSCRIPT_IDENTITY`, the package-level alias for `protocol.IDENTITY`.
+- `load_manuscript_config(config_path=None)` — reads the default
+  `docs/manuscript/config.yaml` or an explicit path. It returns the top-level
+  YAML mapping, raises `FileNotFoundError` if the file is missing, and raises
+  `ValueError` if the YAML root is not a mapping. The token builder validates
+  individual fields separately.
 - [`require_manuscript_date(paper)`](../src/bond_api/manuscript_variables.py)
   returns `paper.date` after trimming whitespace. It raises `ValueError` for
   a missing, blank, or non-string value, or a string that does not match the
@@ -175,40 +177,15 @@ The only module that touches YAML and the filesystem for configuration.
   tokens **and** on an empty section set, because scanning nothing would make
   the token gate vacuous.
 
-## How `films/sable/mission.py` implements the contract
+## Bundled provider fixture
 
-SABLE is the protocol's own smoke film — the shape every film package copies.
-It is a plain class importing only from `bond_api.protocol`, with **no base
-class**: `MissionProvider` is a structural `Protocol`, so satisfying it means
-having the right attributes, not inheriting anything.
-
-```
-films/sable/mission.py
-├── film = "sable"                    ← matches the directory slug; a mismatch
-│                                       is rejected as an identity mismatch
-├── brief()     -> MissionBrief        two objectives, one manifest Asset,
-│                                      one determinism Constraint
-├── recon(req)  -> ReconReport         three Findings, one echoing req.goal
-├── plan(brief) -> MissionPlan         three Steps: contract → execute → verify
-├── execute(p)  -> MissionOutcome      success + results + Provenance(seed=7)
-└── debrief(o)  -> Debrief             the outcome plus two standing lessons
-```
-
-Four properties make it a reference rather than a stub:
-
-1. **Deterministic.** No random draws, no clock reads, no I/O. `wall_time_s`
-   is `0.0` and `input_hash` is a fixed string, so two runs are byte-identical
-   through `to_json`.
-2. **Self-consistent.** `plan()` reads `brief.assets` and `brief.objectives`
-   instead of restating constants, so the stages are genuinely wired together.
-3. **Discoverable.** It lives at `films/sable/mission.py` and declares
-   `film = "sable"`, satisfying both halves of the discovery convention.
-4. **Fully typed.** Every stage is annotated with its protocol return type, so
-   `mypy` verifies conformance statically while `isinstance` verifies it at
-   runtime.
-
-A new film copies this file, renames the directory and the `film` attribute,
-and replaces the bodies. Nothing else is required.
+[SABLE](../films/sable/mission.py) is the local provider fixture. It declares
+the matching slug and implements the structural protocol without inheriting
+from it. The [discovery test](../tests/test_discovery.py) exercises loading
+the fixture and running its lifecycle. The separate
+[golden tests](../tests/test_golden_determinism.py) compare serialization
+of independently constructed protocol records against fixed expected bytes.
+The [runbook](runbook.md) records the checks and their scope.
 
 ## Key flows
 
@@ -217,9 +194,9 @@ containing `mission.py`, imports `<slug>.mission`, instantiates
 `MissionProvider`, binds it to its slug, verifies the structural contract, and
 returns `{slug: provider}`.
 
-**Serialization** — `to_json(obj)` encodes protocol dataclasses as
-`{"__bond_type__": "<ClassName>", ...fields}` with explicit tuple/list tags;
-`from_json(text)` reconstructs exact types.
+**Serialization** — `to_json(obj)` encodes supported values. Tagged records
+use `SERIALIZATION_TAG` as the reserved key and the class name as its value.
+`from_json(text)` reconstructs the tagged protocol and container types.
 
 **Mission flow** — `run_mission(provider, request)` composes
 brief → recon → plan → execute → debrief in that exact order.
@@ -231,8 +208,12 @@ both and fails loudly on unresolved tokens.
 
 ## Forbidden patterns
 
-- Math or protocol logic in `scripts/` (Rule 3 of `agent_instructions.md`) —
-  enforced by an `ast`-based test, not by review.
+- Keep protocol logic in the package (Rule 3 of
+  [documentation guidance](AGENTS.md)). The
+  [AST test](../tests/test_scripts_smoke.py) checks the script inventory,
+  a top-level `main`, absence of public helpers and top-level classes, and
+  a `from bond_api` import or import from one of its submodules. Review
+  checks whether logic has remained in the package.
 - `infrastructure.*` imports in `src/bond_api/*.py`.
 - Mocks in tests.
 - Silent edits to `protocol.py` fields, defaults, or validation.

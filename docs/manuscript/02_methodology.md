@@ -2,8 +2,9 @@
 
 ## The mission lifecycle
 
-A mission is a deterministic {{BOND_NUM_PROVIDER_METHODS}}-stage flow. Each
-stage has one input, one output, and no hidden state:
+The provider contract declares a {{BOND_NUM_PROVIDER_METHODS}}-stage flow.
+`brief()` takes no argument beyond the provider instance. The table lists
+the declared inputs and outputs for each stage.
 
 | Stage | Input | Output |
 |---|---|---|
@@ -15,84 +16,89 @@ stage has one input, one output, and no hidden state:
 
 : Inputs and outputs of the provider lifecycle. {#tbl:mission_lifecycle}
 
-The orchestrator helper `run_mission(provider, request)` composes the
-{{BOND_NUM_PROVIDER_METHODS}} stages in exactly this order and returns the
-final `Debrief`. Because the stages are pure functions of their inputs, coordinators can re-run, cache, or
-serialize any stage boundary without special-casing a film.
+`run_mission(provider, request)` invokes the stages in this order and
+returns the final `Debrief`. The caller supplies the `ReconRequest`.
+The helper calls `recon(request)` and discards its return value, then
+passes the original brief to `plan(brief)`. A caller that needs the
+report can call the stages directly and retain that result.
+Deterministic behavior is a provider requirement. The structural check
+does not verify that behavior or prevent a provider from retaining state.
 
 ## Frozen dataclasses
 
-Every artifact in the table above is a frozen dataclass (`@dataclass(frozen=True)`):
-immutable by construction, value-equal, and validated at construction time.
-(Hashability follows Python's rules: an object is hashable when all of its
-fields are; opaque payloads such as `Asset.payload` may hold mutable values,
-which makes those particular instances unhashable — coordinators should treat
-protocol objects as values, not dict keys.) Validation is strict where the
-contract demands it — a mission brief must declare a non-empty `film`,
-`codename`, and at least one objective; provenance must carry a non-negative
-integer seed and a non-empty input hash — and permissive where flexibility is
-the point (`Asset.payload` is opaque and JSON-serializable).
+The protocol records are frozen dataclasses with field-based equality.
+Fields cannot be reassigned through the normal dataclass interface.
+Contained values can still be mutable. A dictionary payload, for example,
+makes its enclosing record unhashable.
+
+Constructors check their declared invariants and raise `ValueError` on
+violations. `MissionBrief` requires nonblank `film` and `codename` strings,
+a nonempty tuple of nonblank objective strings, and tuples of the declared
+asset and constraint types. `Provenance` requires nonblank
+`package_version` and `input_hash` strings, a nonnegative non-boolean
+integer `seed`, and a finite nonnegative non-boolean number for
+`wall_time_s`. `Asset.payload` is opaque at construction. Its contents
+are checked by the serializer if the record is encoded.
 
 ## The provider contract
 
-`MissionProvider` is a `typing.Protocol` marked `@runtime_checkable`. A film
-package is a top-level module named by its slug exposing
-`mission.MissionProvider`; discovery instantiates it, verifies the structural
-contract with `isinstance`, and binds it to its slug. A provider that declares
-a `film` different from the slug it was discovered under is rejected as an
-identity mismatch.
+`MissionProvider` is a `typing.Protocol` marked `@runtime_checkable`.
+Discovery instantiates the provider class exposed as
+`<slug>.mission.MissionProvider`. It fills a missing or empty `film` with
+the slug before checking the required members with `isinstance`, and
+rejects a declared identity that differs from the slug. The runtime check
+does not validate call signatures or return values.
 
 ## Discovery
 
-`load_provider(slug, search_paths=...)` imports `<slug>.mission` from the
-given search paths (default `sys.path`). `discover(slugs=..., search_paths=...)`
-autodetects candidate slugs — top-level directories containing `mission.py` —
-or takes an explicit slug list, loading every discoverable provider and
-skipping broken ones so one bad film never hides the rest.
+`load_provider(slug, search_paths=...)` imports `<slug>.mission` using
+Python's import mechanism and the given search paths.
+`discover(slugs=..., search_paths=...)` accepts an explicit slug list or
+autodetects candidates from top-level directories containing `mission.py`.
+The manuscript configuration declares a suite count of {{BOND_NUM_FILMS}};
+discovery returns the providers found in the current environment.
 
 ### Failure semantics
 
-Discovery is deliberately strict in one direction and tolerant in the other,
-because the two callers want opposite things:
+Explicit search paths must be existing directories. When callers omit
+`search_paths`, discovery filters `sys.path` to nonempty entries that are
+directories. Per-slug failures are handled separately.
 
 | Situation | `load_provider` (single film) | `discover` (bulk) |
 |---|---|---|
-| Search path is not an existing directory | `DiscoveryError` | `DiscoveryError` (path validation precedes any loading) |
-| Slug is not an importable module name | `DiscoveryError` | slug skipped |
-| Package missing, provider absent, constructor raises | `DiscoveryError` | slug skipped |
+| An explicit search path is not an existing directory | `DiscoveryError` | `DiscoveryError` before loading |
+| Slug fails module-name validation | `DiscoveryError` | slug skipped |
+| Import raises `ImportError`, provider export is missing or is not a class, or constructor raises | `DiscoveryError` | slug skipped |
+| Missing provider identity cannot be set | `DiscoveryError` when setting it raises `AttributeError` | slug skipped |
 | Provider fails the structural protocol check | `DiscoveryError` | slug skipped |
 | Provider declares a film different from its slug | `DiscoveryError` (identity mismatch) | slug skipped |
-| Search-path entry exists but cannot be listed | not reached | entry skipped |
+| Listing an existing directory raises `OSError` | no listing step | autodetection skips that entry |
 
-A coordinator asking for one named film wants a loud failure; a coordinator
-sweeping the {{BOND_NUM_FILMS}}-film fleet wants every healthy film to load
-regardless of a sick one. The split is not "validation before loading" versus
-"failures during loading": slug validation happens *inside* the per-slug load,
-which `discover` catches, so an explicitly requested but malformed slug is
-skipped exactly like an unimportable one and `discover` returns the healthy
-remainder. Search-path validation is the one check that runs before any
-loading and therefore raises from `discover` too. Both behaviors are pinned by
-`tests/test_discovery.py`; a caller that needs a malformed slug to be loud
-must call `load_provider`.
-Both paths leave `sys.path` exactly as they found it: entries inserted for the
-import are removed in a `finally` block, and the one tolerated exception there
-— a film that rewrote `sys.path` itself on import — is documented at the call
-site rather than silently swallowed.
+Bulk discovery catches `DiscoveryError` from each individual load. The
+loader removes the search-path entries it inserted in a `finally` block
+and tolerates an entry that is already absent. The cases are exercised in
+`tests/test_discovery.py`.
 
 ## Serialization
 
-Protocol objects serialize to plain JSON via `to_json` / `from_json`. The
-wire format is tagged (`{"{{BOND_SERIALIZATION_TAG}}": "<ClassName>",
-...fields}`) so the exact type reconstructs on decode; tuples and lists are explicitly
-distinguished; output is key-sorted with fixed indentation so identical
-objects produce byte-identical text. No pickling is used anywhere.
+`to_json` and `from_json` handle exact protocol record types and supported
+composites. Records, tuples, and lists use type tags under the reserved
+key `{{BOND_SERIALIZATION_TAG}}`, preserving that type information when
+decoded. Ordinary payload dictionaries use string keys and cannot use
+the reserved key. The encoder raises `SerializationError` for unsupported
+values, including non-finite floats and other dataclass types. Output is
+key-sorted with fixed indentation. Decode also checks the tag and
+constructs records through their field validation.
 
 ## Registries
 
-`GadgetRegistry` maps film slugs to named gadgets (opaque payloads — data,
-callables, handlers). `MissionRegistry` is the mission/package registry of
-discovered providers, keyed by film slug, filled from `discover()` and used by
-coordinators to drive providers without touching import machinery again.
+`GadgetRegistry` maps film slugs to named opaque values, including
+process-local callables. A second registration merges the named values,
+replacing those with matching names. `MissionRegistry` registers provider
+objects by their nonblank `film` value and can consume the mapping
+returned by `discover()` through `register_all`. It does not perform
+discovery itself. Looking up a missing key in either registry raises
+`KeyError`.
 
 ## Capability helpers
 
@@ -100,21 +106,29 @@ The frozen contract is deliberately minimal; capability helpers layer
 reusable semantics on top of it without changing a single field or flow
 (`src/bond_api/capabilities.py`):
 
-- **Soft brief validation** — `brief_issues` / `validate_brief` report
-  advisory issues (duplicate asset names, duplicate constraint kinds,
-  duplicate objectives, whitespace-slack asset names) that a coordinator may
-  tolerate or escalate, complementing the constructor's hard invariants.
-- **Plan-step schema checks** — `plan_schema_issues` / `require_plan_schema`
-  verify no duplicate step names, well-formed param keys, JSON-serializable
-  params, and optionally an exact expected step-name sequence.
-- **Provenance hashing** — `fingerprint` is a deterministic SHA-256 over the
-  canonical JSON encoding of arbitrary parts; `hash_provenance` fingerprints a
-  full provenance record; `derive_provenance` builds a provenance whose
-  `input_hash` follows from the mission's inputs, making outcomes auditable
-  without re-running the film.
-- **Debrief normalization** — `normalize_lessons` / `normalize_debrief` strip,
-  drop, and dedupe lessons while preserving first-occurrence order, and
-  re-validate the outcome.
+- **Soft brief validation** — `brief_issues` returns a tuple of advisory
+  issues. `validate_brief` packages the brief and issues in a `BriefReport`.
+  The report is a capability-layer type outside the protocol serializer.
+- **Plan-step schema checks** — `plan_schema_issues` reports duplicate names,
+  non-string or blank parameter keys, unsupported parameter values, and a
+  mismatch with an optional exact step-name sequence. It returns issues as
+  a tuple. `require_plan_schema` raises `ValueError` for reported issues
+  and returns `None` on success.
+- **Provenance fingerprints** — `fingerprint` accepts values supported by
+  the protocol serializer and returns a digest string. Unsupported inputs
+  raise `SerializationError`. `hash_provenance` fingerprints the four fields of a provenance record.
+  `derive_provenance` builds a `Provenance` record from the supplied
+  version, seed and timing, with an input digest derived from the ordered
+  inputs. Checking that digest requires retaining or reconstructing those
+  inputs in the same order.
+- **Debrief normalization** — `normalize_lessons` returns a tuple with
+  whitespace stripped, empty values removed, and first occurrences
+  retained. `normalize_debrief` raises `ValueError` if the outcome is not a
+  `MissionOutcome`. Otherwise it returns a new `Debrief` using the same
+  outcome and normalized lessons. Protocol records returned by helpers
+  can be encoded when their contents are supported.
 
-All helpers are deterministic and serialize cleanly through the same JSON
-surface as the protocol objects they consume.
+The [recorded conformance run](https://github.com/docxology/bond-api/blob/1afb6c103526b58d074df4d2dc10fec6dca4d3ea/docs/runbook.md#recorded-conformance-run)
+includes the bundled reference provider and the package fixtures covering
+these interfaces. That run supplies evidence for the tested package and
+fixture on its recorded source and environment.
