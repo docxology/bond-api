@@ -36,8 +36,8 @@ These are accepted design decisions, recorded so nobody re-litigates them:
   `output/pdf/` and validation and source provenance reports are under
   `output/reports/` in the staged project.
 
-None of these is a defect; each is a trade-off chosen for the frozen contract
-and stated at its call site and in the test suite.
+The package tests exercise discovery behavior. The pinned Template stages
+verify the rendering workflow separately.
 
 ## Wire-format strictness
 
