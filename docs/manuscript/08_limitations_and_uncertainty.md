@@ -20,77 +20,77 @@ These are accepted design decisions, recorded so nobody re-litigates them:
 - **`sys.modules` caches slug imports.** Two film packages sharing a slug in
   different locations cannot both load in one interpreter. Distinct slugs per
   location are required.
-- **Discovery mutates `sys.path` for the duration of an import** and restores
-  it in a `finally` block. This makes concurrent discovery from multiple
-  threads unsafe by construction; discovery is a startup-time operation.
-- **Protocol objects with mutable payloads are unhashable.** Value equality,
-  not dict-key semantics — coordinators should treat protocol objects as
-  values, not hash keys.
+- **Discovery mutates `sys.path` for the duration of an import.** It removes
+  the paths it inserted in a `finally` block. Because the path is shared
+  across threads, use discovery during startup.
+- **Protocol objects that contain unhashable values are unhashable.** For
+  example, an asset with a dictionary payload cannot serve as a dictionary key.
 - **`run_mission` executes `recon` but does not thread its report into
   `plan`.** The frozen signature is `plan(brief)`; callers needing the report
   drive the five stages directly.
-- **The manuscript PDF is rendered outside this package.** This package ships
-  token hydration and validation only; rendering runs in the monorepo
-  `infrastructure.rendering` pipeline over `output/manuscript/`.
+- **The manuscript PDF is rendered outside this package.** The
+  [runbook](https://github.com/docxology/bond-api/blob/7bb8874445cc50ad72b6de89769e4458552019f5/docs/runbook.md#render-and-validate-the-manuscript)
+  gives the pinned Template checkout and tool requirements. Hydrate the
+  manuscript first, then run Template Stage 03 to render the ordered sources
+  and Stage 04 to validate the outputs. The combined PDF is under
+  `output/pdf/` and validation and source provenance reports are under
+  `output/reports/` in the staged project.
 
-None of these is a defect; each is a trade-off chosen for the frozen contract
-and stated at its call site and in the test suite.
+The package tests exercise discovery behavior. The pinned Template stages
+verify the rendering workflow separately.
 
-## Wire-format strictness (enforced since Round 2)
+## Wire-format strictness
 
-The serialization layer is strict where loose encoders are costly. Two holes
-were closed and are now pinned by regression tests:
+[The Round 2 change](https://github.com/docxology/bond-api/commit/2028d7b70e07dc9cecbd13803954ccb13147a423)
+tightened validation of the existing record and wire formats.
 
-- **Non-finite floats are rejected.** RFC 8259 defines no `NaN` or `Infinity`
-  token, yet Python's `json.dumps` writes them as bare literals by default. A
-  non-finite float anywhere in a payload — including `Provenance.wall_time_s`,
-  where `inf >= 0` used to pass the non-negativity check — is now rejected at
-  encode time and at decode time (a foreign document carrying `NaN`/`Infinity`
-  fails loudly rather than decoding to a float the encoder could never
-  re-emit). This narrows `to_json`/`from_json` to plain, portable JSON.
-- **The reserved wire key must carry a known tag.** A payload dictionary whose
-  `{{BOND_SERIALIZATION_TAG}}` value is `null`, `false`, `0`, or `[]` used to
-  fall through to the plain-dict branch and decode as an untagged dict that
-  the encoder then refused to re-encode. Every such tag is now loud, so
-  `to_json(from_json(doc))` is total over the documents `from_json` accepts.
+- **Validity is checked at different layers.** The `Provenance` constructor
+  requires nonblank `package_version` and `input_hash` strings, a
+  nonnegative non-boolean integer `seed`, and a finite nonnegative
+  `wall_time_s` supplied as a non-boolean integer or float. The encoder
+  separately rejects non-finite floats in any encoded value, including
+  nested payloads. `from_json` rejects bare `NaN` and infinity literals.
+- **The wire key and its tag values have different roles.** Ordinary payload
+  dictionaries use string keys and cannot use `{{BOND_SERIALIZATION_TAG}}`.
+  In a tagged wire object the reserved key must hold a recognized string tag
+  for a tuple, list, or protocol record. Malformed data under a recognized
+  tag can also fail decoding. The regression suite checks round trips for
+  representative supported documents.
 
 ## Where the evidence is bounded
 
 - **Coverage is a floor, not a proof.** The enforced gate is
-  {{BOND_COVERAGE_FLOOR}}% line **and** branch coverage on `src/`
-  (`--cov-fail-under={{BOND_COVERAGE_FLOOR}}`); the measured figure is whatever
-  the suite prints, never restated here. Line and branch coverage across the
-  six `src/` modules is intentionally not quoted, because it changes with the
-  code.
+  {{BOND_COVERAGE_FLOOR}}% coverage on `src/`
+  (`--cov-fail-under={{BOND_COVERAGE_FLOOR}}`), with branch measurement enabled.
+  The suite reports the measured value for each run.
 - **Determinism is bounded by the interpreter.** `to_json` output and the
   provenance fingerprints are byte-deterministic and pinned to checked-in
   literal goldens, re-derived in a freshly spawned interpreter under
   `PYTHONHASHSEED=random` (the "across processes" claim). Platform
   independence is established only over the platforms the suite actually runs
   on; no test in this package can assert a platform it has never executed on.
-- **Regeneration is byte-identical per interpreter.** `output/` regenerates to
-  identical bytes on one interpreter because `generate_variables()` reads no
-  wall clock. `{{PYTHON_VERSION}}` is the single environment-derived token, so
-  upgrading Python deliberately changes those bytes — that is the token doing
-  its job.
+- **Manuscript hydration is checked for byte-identical regeneration.** With
+  fixed inputs and interpreter, the regeneration test compares the variable
+  JSON and generated Markdown from two runs. `generate_variables()`
+  reads no wall clock. `{{PYTHON_VERSION}}` comes from the running interpreter,
+  so changing Python can change the hydrated bytes.
 
 ## Uncertainty in provenance
 
 `Provenance.wall_time_s` is a recorded duration for auditability, not a
 causal claim: nothing in this package asserts a wall-clock bound, and the
 reference film stamps `0.0` by design so outcomes are reproducible regardless
-of when they run. Where timing is measured by a film package, the value must
-be finite (rejected by construction if not) and interpreted with any
-timing-measurement granularity caveats the measuring package documents
-(`docs/testing_philosophy.md`: use bounds, not exact values, for timing).
+of when they run. Where timing is measured by a film package, the same
+constructor constraints apply. Interpret measured values with the granularity
+and uncertainty of the measurement.
 
 ## Versioning uncertainty
 
-The package version {{BOND_VERSION}} is declared in four places
-(`pyproject.toml`, `bond_api.__version__`, `docs/manuscript/config.yaml` →
-`paper.version`, and the reference film's provenance stamp). All four are
-gated to agree by `tests/test_exports.py`, so a bump edited in only one place
-fails the suite instead of silently shipping stale metadata. The gate makes
-drift detectable, but it does not make the version a single loaded value —
-that single-source refactor is tracked in `TODO.md` if a future round wants
-it.
+For package version {{BOND_VERSION}},
+`tests/test_exports.py::test_version_copies_agree_across_the_package` compares
+`pyproject.toml` with `bond_api.__version__`, the manuscript configuration's
+`paper.version`, and the reference film's provenance version. The release and
+citation metadata in `CITATION.cff`, `codemeta.json`, and `.zenodo.json` also
+declare a version and are outside that test's scope. The deferred move to a
+single loaded value is recorded in the
+[project backlog](https://github.com/docxology/bond-api/blob/7bb8874445cc50ad72b6de89769e4458552019f5/docs/TODO.md#left-for-a-future-round).
