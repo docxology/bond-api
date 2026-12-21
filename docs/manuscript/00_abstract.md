@@ -14,10 +14,11 @@ on `sys.path`, and {{BOND_NUM_CAPABILITIES}} capability helpers
 ({{BOND_CAPABILITIES}}) layered on the frozen surface — soft brief
 validation, plan-step schema checks, provenance hashing, and debrief
 normalization. The bundled reference film ({{BOND_REFERENCE_FILM}}) exercises
-the full lifecycle. The manuscript configuration records a suite roster of
-{{BOND_NUM_FILMS}} film packages. Protocol records with supported field
-values use tagged JSON (reserved key `{{BOND_SERIALIZATION_TAG}}`). Runtime
-registry payloads may contain objects outside that wire format. The package
+the full lifecycle. The manuscript configuration declares a suite count of
+{{BOND_NUM_FILMS}} film packages. The serializer supports protocol records and
+JSON-compatible composites, using reserved key `{{BOND_SERIALIZATION_TAG}}`
+for type tags. Process-local gadget payloads such as callables fall outside
+that wire format. The package
 test configuration measures branch coverage and enforces a
 {{BOND_COVERAGE_FLOOR}}% coverage floor on `src/`. This is version
 {{BOND_VERSION}} of the contract.
