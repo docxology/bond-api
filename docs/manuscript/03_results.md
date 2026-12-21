@@ -10,31 +10,40 @@ addition or removal of a contract type fails the suite.
 
 ## Conformance evidence
 
-The test suite is the conformance evidence for the contract. Test counts and
-measured coverage are not restated here: they are produced by the run itself
-(`uv run --extra dev pytest tests/ --cov=src`) and the enforced floor is
-{{BOND_COVERAGE_FLOOR}}% line **and** branch coverage on `src/`, read straight
-from the `fail_under` gate declared in `pyproject.toml` rather than repeated
-in prose.
+Run the conformance suite and write a machine-readable coverage report from
+the repository root:
 
-- **Round-trip serialization**: every protocol dataclass round-trips through
-  `to_json`/`from_json` with exact type and value equality; tuples stay
-  tuples, lists stay lists, nested protocol objects stay nested. Exactness is
-  now enforced rather than assumed on the two paths that previously broke it:
-  a payload dict carrying the reserved wire key is rejected at encode time
-  instead of decoding back as a protocol object, and the protocol-type check
-  is on class identity instead of class name, so a dataclass whose `__name__`
-  shadows a protocol type is rejected instead of being flattened onto that
-  type's fields. The wire tag (`{{BOND_SERIALIZATION_TAG}}`) is published as
-  `bond_api.serialization.SERIALIZATION_TAG`, and a test pins the value
-  declared in `docs/manuscript/config.yaml` to the live constant, so the format
-  cannot drift from its documentation.
+```sh
+uv run --extra dev pytest tests/ --cov=src --cov-branch \
+  --cov-fail-under={{BOND_COVERAGE_FLOOR}} --cov-report=json:coverage.json
+```
+
+`pyproject.toml` defines `src/` as the coverage source, enables branch
+measurement, and sets the single combined `fail_under` threshold that
+supplies the manuscript token.
+
+The [recorded conformance run](https://github.com/docxology/bond-api/blob/main/docs/runbook.md#recorded-conformance-run)
+passed the suite with full combined coverage of its measured source.
+The runbook identifies the exact source tree, native environment,
+coverage counts, and validation artifacts for that observation.
+
+- **Round-trip serialization**: `tests/test_serialization.py` checks exact
+  type and value equality for fixtures covering each protocol dataclass
+  with supported field values. It also checks that tuples, lists, and
+  nested protocol values retain their types, and that unsupported values
+  such as a payload dictionary using the reserved key or a distinct
+  dataclass with a protocol type's name are rejected during encoding.
+  The manuscript takes its wire key (`{{BOND_SERIALIZATION_TAG}}`) from
+  `bond_api.serialization.SERIALIZATION_TAG`.
+  `test_config_serialization_tag_matches_code` checks the manuscript config's
+  declaration against this constant.
 - **Registry semantics**: gadget registration/merging/overwrite/drop and
   mission-provider register/lookup/drop are exercised with real providers.
 - **Discovery**: the reference film ({{BOND_REFERENCE_FILM}}) is discovered by
-  slug and by autodiscovery; malformed packages fail with actionable
-  `DiscoveryError`s; unreadable search-path entries are skipped rather than
-  raised, verified against a real permission-denied directory.
+  slug and by autodiscovery. The strict loader raises `DiscoveryError` for
+  malformed packages. The directory fixture sets mode `0o000` and verifies
+  that the provider in the readable sibling is still discovered. The same
+  test also passes when a privileged user can list the empty directory.
 - **Determinism**: the reference film runs the full lifecycle with fixed
   seed and zero wall-clock dependence; outcomes are byte-identical across
   runs. The wire text and the fingerprint digests are pinned to checked-in
@@ -61,40 +70,49 @@ the frozen contract without changing a field. Their names are public API
 |---|---|
 | `brief_issues` / `validate_brief` | Advisory brief validation — duplicate asset names, duplicate constraint kinds, duplicate objectives, whitespace-slack asset names |
 | `plan_schema_issues` / `require_plan_schema` | Plan-step schema checks — duplicate step names, param-key sanity, JSON-serializable params, optional exact step-name sequence |
-| `fingerprint` | Deterministic SHA-256 over the canonical JSON encoding of arbitrary parts |
+| `fingerprint` | Deterministic SHA-256 over the canonical JSON encodings of supported input values |
 | `hash_provenance` | Fingerprint of a full provenance record (all four fields) |
 | `derive_provenance` | Provenance whose `input_hash` derives from the mission inputs |
-| `normalize_lessons` / `normalize_debrief` | Strip, drop, and dedupe lessons preserving first-occurrence order; re-validate the outcome |
+| `normalize_lessons` / `normalize_debrief` | Strip, drop, and dedupe lessons preserving first-occurrence order; verify the outcome type |
 
-Each helper's exact behavior and failure mode is pinned by a dedicated test, and
-all of them serialize through the same JSON surface as the protocol objects.
+The helper fixtures in `tests/test_capabilities.py` cover these operations.
+The issue and lesson helpers produce tuples of strings and fingerprint
+helpers produce strings. `require_plan_schema` returns `None` on success and raises `ValueError`
+with the collected issues otherwise. `fingerprint` uses canonical UTF-8
+JSON followed by a NUL byte for each part. Unsupported parts raise
+`SerializationError`. `normalize_debrief` raises `ValueError` when the
+outcome is outside the `MissionOutcome` type.
+`derive_provenance` and `normalize_debrief` return protocol records that
+can use the wire serializer when their contents are supported.
+`validate_brief` returns a capabilities-layer `BriefReport`. Its constituent
+brief and issue tuple can be encoded separately when their contents are
+supported. The serializer does not accept the report object itself.
 
 ## Gate integrity
 
-Four gates in this package could have passed for the wrong reason, and all
-four are now controlled:
+The suite includes controls for the verification gates:
 
 - **The unresolved-token gate is non-vacuous.** `resolve_manuscript_tree`
   scans every `NN_*.md` section for leftover brace-delimited tokens. A
-  manuscript directory containing no sections would have scanned nothing and
-  reported success; strict mode now raises instead, and the test suite pins
-  that behavior with a real empty directory.
+  manuscript directory containing no sections raises in strict mode.
+  `test_resolve_manuscript_tree_strict_rejects_empty_section_set` exercises
+  a real directory without sections.
 - **The empty-surface gate has a positive control.** The check that the
   protocol exposes dataclasses lives in `require_surface()`, which is called
-  directly with a genuinely empty surface in the tests — so the gate is known
-  to fire, not merely known to pass on the real package.
+  directly in `test_require_surface_rejects_empty_surface`, which checks
+  that the gate rejects an empty surface.
 - **The determinism assertions pin values, not themselves.** Assertions of the
   form `fingerprint(x) == fingerprint(x)` and `to_json(o) == to_json(o)` hold
   for any deterministic function and cannot fail; they have been replaced by
   literal goldens plus a fresh-interpreter re-derivation.
-- **The claim ledger is read by a gate.** `data/claim_ledger.yaml` restates six
-  values the package derives elsewhere. Nothing consumed the file, so a stale
-  row was undetectable. `tests/test_claim_ledger.py` now re-derives every row
-  from its cited source of truth and fails when a row is added without a
-  verifier, so the check cannot lapse into covering nothing.
+- **The claim ledger is read by a gate.** The `claims` list in
+  `data/claim_ledger.yaml` records identifiers, types, values, sources,
+  source tiers, and freshness rules, with optional artifact paths.
+  `tests/test_claim_ledger.py` checks the schema and an exact match between
+  claim identifiers and registered verifiers, then compares each stored
+  value with the value derived by its verifier.
 
-Thin-orchestrator conformance is likewise enforced by machine rather than by
-review: a test parses each `scripts/*.py` file with `ast` and fails if a
-script grows business logic beyond `main` or stops delegating to `bond_api`.
-
-All tests use real data and real computation — no mocks.
+`test_scripts_are_thin_orchestrators` checks the inventoried scripts' ASTs
+for `main`, a `bond_api` import, and the absence of top-level classes or
+other public top-level functions. This is a structural check. The named
+fixture controls exercise package objects, temporary files and subprocesses.

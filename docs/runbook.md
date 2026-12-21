@@ -29,6 +29,23 @@ uv run --extra dev ruff check --config "$BOND_RUNNER/pyproject.toml" src/ script
 uv run --extra dev ruff format --config "$BOND_RUNNER/pyproject.toml" --check src/ scripts/ films/ tests/
 ```
 
+## Recorded conformance run
+
+The [PR #17 qualification](https://github.com/docxology/bond-api/pull/17)
+tested tree `1421512ecbcdc327196ce8923c873dec3e8ef68b` on macOS with
+CPython 3.15.2 on December 20, 2026 Pacific time. The native log recorded
+228 passing tests. The branch-enabled `coverage.json` reported 100%
+combined coverage, with 518 of 518 statements and 154 of 154 branches
+covered in the measured source. These measurements describe that run.
+
+The SHA-256 of the retained native log is
+`33ee898962bee3e15fe6c38b6d1a2db6c96536ef6a85ee3afaf6420b62c73000`.
+The SHA-256 of its `coverage.json` is
+`866f106718d64e3cb5496caa8509ddddc3785417bc128dc833f4c62a89a35214`.
+The run passed strict hydration and pinned Template validation. The
+[render procedure](#render-and-validate-the-manuscript) identifies the
+generated manuscript and validation report.
+
 ## Render and validate the manuscript
 
 Install Python 3.14+, Pandoc 3.14, matching pandoc-crossref v0.3.26b, and XeLaTeX with the [template's TeX packages](https://github.com/docxology/template/blob/87704feae0a4490ef7dad9c931d268e8c30273c2/README.md#L565-L574). Set `BOND_CHECKOUT` to the absolute path of a clean checkout of this repository. From a directory where you can create a fresh runner checkout:
