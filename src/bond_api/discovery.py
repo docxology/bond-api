@@ -96,15 +96,21 @@ def load_provider(
             protocol, or its declared film identity mismatches the slug.
     """
     _validate_slug(slug)
+    explicit_search_paths = search_paths is not None
     paths = _resolve_search_paths(search_paths)
-    inserted = [entry for entry in paths if entry not in sys.path]
-    for entry in inserted:
-        sys.path.insert(0, entry)
+    original_sys_path = list(sys.path)
+    if explicit_search_paths:
+        # Explicit paths take precedence in the order supplied: place the whole
+        # list at the front instead of inserting each entry at index 0, which
+        # would leave the last path first.
+        sys.path[:] = list(paths) + [entry for entry in sys.path if entry not in paths]
     try:
         try:
             mission_module = importlib.import_module(f"{slug}.mission")
         except ImportError as exc:
             raise DiscoveryError(f"film package {slug!r} is not discoverable: {exc}") from exc
+        except Exception as exc:
+            raise DiscoveryError(f"film package {slug!r} failed during import: {exc}") from exc
 
         provider_cls: Any = getattr(mission_module, "MissionProvider", None)
         if not isinstance(provider_cls, type):
@@ -136,15 +142,11 @@ def load_provider(
             raise DiscoveryError(f"provider discovered under {slug!r} declares film {declared!r}")
         return provider
     finally:
-        # Restore ``sys.path`` exactly as we found it. A film module that
-        # rewrites ``sys.path`` on import can remove our entry first; that is
-        # the film's business, not a discovery failure, so the missing-entry
-        # case is tolerated here and nowhere else.
-        for entry in inserted:
-            try:
-                sys.path.remove(entry)
-            except ValueError:
-                continue
+        if explicit_search_paths:
+            # Restore ``sys.path`` exactly as we found it, on success and on
+            # failure. A film that rewrites ``sys.path`` while being imported
+            # cannot make discovery leak or retain our temporary entries.
+            sys.path[:] = original_sys_path
 
 
 def discover(

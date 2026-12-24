@@ -96,6 +96,7 @@ def test_generate_manuscript_variables_strict_rejects_unresolved(tmp_path: Path)
     )
     assert result.returncode != 0
     assert "unresolved manuscript tokens" in result.stderr
+    assert not (tmp_path / "out").exists()
 
 
 SCRIPTS = sorted(path.name for path in (ROOT / "scripts").glob("*.py") if path.name != "__init__.py")

@@ -90,11 +90,12 @@ The convention: a film package is a **top-level importable module named by its
 slug** containing `mission.py` that exposes a `MissionProvider` class.
 
 - `load_provider(slug, search_paths=...)` validates the slug and paths before
-  importing and constructing the selected provider. It binds a missing
-  `film` value to the slug before checking the structural protocol, and
-  rejects a conflicting declaration. It reports discovery failures as
-  `DiscoveryError` and wraps `ImportError`. Other exceptions raised while
-  importing the module can propagate.
+  importing and constructing the selected provider. Explicit `search_paths`
+  are placed ahead of the rest of `sys.path` in their supplied order, and
+  `sys.path` is restored exactly afterward. It binds a missing `film` value to
+  the slug before checking the structural protocol, and rejects a conflicting
+  declaration. It reports discovery failures as `DiscoveryError`, including
+  import-time exceptions, so one broken film cannot abort bulk discovery.
 - `discover(slugs=..., search_paths=...)` validates paths before loading any
   provider. It iterates the supplied slugs or scans for directories
   containing `mission.py` and tries the sorted candidates. It skips
@@ -161,11 +162,12 @@ This module reads YAML configuration and writes the hydrated sections.
   individual fields separately.
 - [`require_manuscript_date(paper)`](../src/bond_api/manuscript_variables.py)
   returns `paper.date` after trimming whitespace. It raises `ValueError` for
-  a missing, blank, or non-string value, or a string that does not match the
-  `YYYY-MM-DD` format.
-- `read_coverage_floor(pyproject_path=None)` — parses `fail_under` out of
-  `[tool.coverage.report]`. The manuscript therefore quotes the gate that
-  actually runs; a missing declaration raises rather than defaulting.
+  a missing, blank, or non-string value, a string that does not match the
+  `YYYY-MM-DD` format, or a shape-valid date that is not a real calendar date.
+- `read_coverage_floor(pyproject_path=None)` — parses the TOML document and
+  reads `fail_under` out of `[tool.coverage.report]` only. The manuscript
+  therefore quotes the gate that actually runs; a missing table or key raises
+  rather than defaulting.
 - `require_surface(surface)` — fails when the protocol exposes no dataclasses.
   Extracted so the gate has a positive control (it is called with a genuinely
   empty surface in the tests) instead of being green only because the real
@@ -173,9 +175,11 @@ This module reads YAML configuration and writes the hydrated sections.
 - `generate_variables(...)` — the token map, assembled from the live package,
   `config.yaml`, `pyproject.toml`, and the interpreter.
 - `resolve_manuscript_tree(variables, ...)` — copies each `NN_*.md` section to
-  `output/manuscript/` with tokens substituted. Strict mode fails on leftover
-  tokens **and** on an empty section set, because scanning nothing would make
-  the token gate vacuous.
+  `output/manuscript/` with tokens substituted. Sections are validated in
+  memory first, and the completed set replaces the output directory only after
+  every section succeeds. Strict mode fails on leftover tokens **and** on an
+  empty section set, because scanning nothing would make the token gate
+  vacuous.
 
 ## Bundled provider fixture
 

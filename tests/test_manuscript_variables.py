@@ -96,6 +96,16 @@ def test_require_manuscript_date_rejects_non_calendar_values(value: str) -> None
         require_manuscript_date({"date": value})
 
 
+@pytest.mark.parametrize("value", ["2026-02-30", "2026-13-01", "0000-00-00", "2023-02-29"])
+def test_require_manuscript_date_rejects_impossible_calendar_dates(value: str) -> None:
+    with pytest.raises(ValueError, match="plain YYYY-MM-DD"):
+        require_manuscript_date({"date": value})
+
+
+def test_require_manuscript_date_accepts_a_real_leap_day() -> None:
+    assert require_manuscript_date({"date": "2024-02-29"}) == "2024-02-29"
+
+
 def test_generate_variables_fails_on_a_config_without_a_date(tmp_path: Path) -> None:
     """The gate fires through the public entry point, not only on the helper."""
     config = tmp_path / "config.yaml"
@@ -190,6 +200,38 @@ def test_read_coverage_floor_missing_declaration(tmp_path: Path) -> None:
         read_coverage_floor(pyproject)
 
 
+def test_read_coverage_floor_ignores_decoy_tables(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        "[tool.something]\nfail_under = 12\n\n"
+        "[tool.coverage.run]\nfail_under = 13\n\n"
+        "[tool.coverage.report]\nfail_under = 90\n",
+        encoding="utf-8",
+    )
+    assert read_coverage_floor(pyproject) == 90
+
+
+def test_read_coverage_floor_rejects_fail_under_outside_coverage_report(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text("[tool.coverage.run]\nfail_under = 90\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="no 'fail_under' coverage gate"):
+        read_coverage_floor(pyproject)
+
+
+def test_read_coverage_floor_rejects_non_integer_value(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text('[tool.coverage.report]\nfail_under = "90"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="must be an integer"):
+        read_coverage_floor(pyproject)
+
+
+def test_read_coverage_floor_rejects_invalid_toml(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text("[tool.coverage.report\nfail_under = 90\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="not valid TOML"):
+        read_coverage_floor(pyproject)
+
+
 def test_resolve_manuscript_tree_strict_rejects_empty_section_set(tmp_path: Path) -> None:
     """An empty scan set would make the unresolved-token gate vacuous."""
     manuscript_dir = tmp_path / "ms"
@@ -245,6 +287,62 @@ def test_resolve_manuscript_tree_strict_rejects_unresolved(tmp_path: Path) -> No
             manuscript_dir=manuscript_dir,
             output_dir=tmp_path / "out",
         )
+
+
+def test_resolve_manuscript_tree_strict_failure_leaves_output_unchanged(tmp_path: Path) -> None:
+    manuscript_dir = tmp_path / "ms"
+    manuscript_dir.mkdir()
+    (manuscript_dir / "00_ok.md").write_text("{{KNOWN}}", encoding="utf-8")
+    (manuscript_dir / "01_bad.md").write_text("{{MISSING}}", encoding="utf-8")
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    sentinel = output_dir / "existing.md"
+    sentinel.write_text("keep me", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unresolved manuscript tokens"):
+        resolve_manuscript_tree(
+            {"KNOWN": "yes"},
+            manuscript_dir=manuscript_dir,
+            output_dir=output_dir,
+        )
+
+    assert sorted(path.name for path in output_dir.iterdir()) == ["existing.md"]
+    assert sentinel.read_text(encoding="utf-8") == "keep me"
+
+
+def test_resolve_manuscript_tree_replaces_stale_output_tree(tmp_path: Path) -> None:
+    manuscript_dir = tmp_path / "ms"
+    manuscript_dir.mkdir()
+    (manuscript_dir / "00_fresh.md").write_text("{{KNOWN}}", encoding="utf-8")
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    (output_dir / "99_stale.md").write_text("stale", encoding="utf-8")
+
+    resolved_dir, resolved = resolve_manuscript_tree(
+        {"KNOWN": "yes"},
+        manuscript_dir=manuscript_dir,
+        output_dir=output_dir,
+    )
+
+    assert resolved == ["00_fresh.md"]
+    assert sorted(path.name for path in resolved_dir.iterdir()) == ["00_fresh.md"]
+
+
+def test_resolve_manuscript_tree_cleans_staging_on_replace_failure(tmp_path: Path) -> None:
+    manuscript_dir = tmp_path / "ms"
+    manuscript_dir.mkdir()
+    (manuscript_dir / "00_abstract.md").write_text("{{KNOWN}}", encoding="utf-8")
+    output_dir = tmp_path / "out"
+    output_dir.write_text("not a directory", encoding="utf-8")
+
+    with pytest.raises(OSError):
+        resolve_manuscript_tree(
+            {"KNOWN": "yes"},
+            manuscript_dir=manuscript_dir,
+            output_dir=output_dir,
+        )
+
+    assert [path.name for path in tmp_path.iterdir() if path.name.startswith(".out.")] == []
 
 
 def test_resolve_manuscript_tree_draft_writes_anyway(tmp_path: Path) -> None:

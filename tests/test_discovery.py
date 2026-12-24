@@ -155,6 +155,43 @@ def _write_film(tmp_path: Path, slug: str, source: str) -> Path:
     return films_dir
 
 
+def _write_slug_dir(root: Path, slug: str, source: str) -> Path:
+    (root / slug).mkdir(parents=True)
+    (root / slug / "mission.py").write_text(source, encoding="utf-8")
+    return root
+
+
+def _tagged_provider(slug: str, origin: str) -> str:
+    """A real provider tagged with its directory so precedence is observable."""
+    return (
+        _IMPORTS
+        + f"""
+class MissionProvider:
+    film = {slug!r}
+    origin = {origin!r}
+
+    def brief(self) -> MissionBrief:
+        return MissionBrief(film=self.film, codename="TAGGED", objectives=("o",))
+
+    def recon(self, request: ReconRequest) -> ReconReport:
+        return ReconReport()
+
+    def plan(self, brief: MissionBrief) -> MissionPlan:
+        return MissionPlan()
+
+    def execute(self, plan: MissionPlan) -> MissionOutcome:
+        return MissionOutcome(
+            success=True,
+            results={{}},
+            provenance=Provenance(package_version="0.1.0", seed=1, input_hash="h", wall_time_s=0.0),
+        )
+
+    def debrief(self, outcome: MissionOutcome) -> Debrief:
+        return Debrief(outcome=outcome)
+"""
+    )
+
+
 def test_load_reference_provider() -> None:
     provider = load_provider("sable", search_paths=[FILMS_DIR])
     assert isinstance(provider, MissionProvider)
@@ -162,6 +199,12 @@ def test_load_reference_provider() -> None:
     debrief = run_mission(provider, ReconRequest(goal="smoke"))
     assert debrief.outcome.success is True
     assert debrief.outcome.results["steps_completed"] == 3
+
+
+def test_load_provider_default_sys_path() -> None:
+    """With no explicit search paths, the provider comes from ``sys.path``."""
+    provider = load_provider("sable")
+    assert provider.film == "sable"
 
 
 def test_load_provider_binds_missing_film(tmp_path: Path) -> None:
@@ -292,6 +335,41 @@ def test_load_provider_restores_sys_path(tmp_path: Path) -> None:
     before = list(sys.path)
     load_provider("upsilon", search_paths=[films_dir])
     assert sys.path == before
+
+
+def test_load_provider_respects_explicit_search_path_order(tmp_path: Path) -> None:
+    """The first supplied directory wins; inserting each at index 0 reversed it."""
+    slug = "precedence_alpha"
+    first = _write_slug_dir(tmp_path / "first", slug, _tagged_provider(slug, "FIRST"))
+    second = _write_slug_dir(tmp_path / "second", slug, _tagged_provider(slug, "SECOND"))
+
+    provider = load_provider(slug, search_paths=[first, second])
+
+    assert provider.film == slug
+    assert getattr(provider, "origin") == "FIRST"
+
+
+def test_load_provider_wraps_import_time_exception_and_restores_sys_path(tmp_path: Path) -> None:
+    slug = "import_boom_beta"
+    films_dir = _write_film(tmp_path, slug, "raise RuntimeError('boom at import')\n")
+    before = list(sys.path)
+
+    with pytest.raises(DiscoveryError, match="failed during import"):
+        load_provider(slug, search_paths=[films_dir])
+
+    assert sys.path == before
+
+
+def test_discover_skips_import_time_failure_and_keeps_valid_siblings(tmp_path: Path) -> None:
+    """A film that raises at import must not hide the rest of the scan."""
+    films_dir = tmp_path / "films"
+    _write_slug_dir(films_dir, "aaa_broken_import", "raise RuntimeError('boom at import')\n")
+    _write_slug_dir(films_dir, "zzz_valid_import", _UNBOUND_PROVIDER)
+
+    providers = discover(search_paths=[films_dir])
+
+    assert set(providers) == {"zzz_valid_import"}
+    assert providers["zzz_valid_import"].film == "zzz_valid_import"
 
 
 #: A real film that rewrites ``sys.path`` while being imported — the one case
