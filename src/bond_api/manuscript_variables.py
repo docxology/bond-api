@@ -41,6 +41,7 @@ __all__ = [
     "generate_variables",
     "load_manuscript_config",
     "read_coverage_floor",
+    "require_config_field",
     "require_manuscript_date",
     "require_surface",
     "resolve_manuscript_tree",
@@ -51,7 +52,10 @@ DEFAULT_MANUSCRIPT_DIR = PACKAGE_ROOT / "docs" / "manuscript"
 DEFAULT_CONFIG_PATH = DEFAULT_MANUSCRIPT_DIR / "config.yaml"
 DEFAULT_PYPROJECT_PATH = PACKAGE_ROOT / "pyproject.toml"
 
-_TOKEN_RE = re.compile(r"\{\{[A-Z0-9_]+\}\}")
+#: Any brace expression still present after substitution is unresolved, even
+#: if its name is mixed-case, typo'd, or not token-shaped. A stricter pattern
+#: here would let a mistake like ``{{bad_token}}`` render verbatim.
+_UNRESOLVED_TOKEN_RE = re.compile(r"\{\{[^{}]*\}\}")
 #: ``paper.date`` must be a plain ISO calendar date — no time, no zone, no clock.
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -123,6 +127,19 @@ def require_manuscript_date(paper: dict[str, Any]) -> str:
     return value
 
 
+def require_config_field(section: dict[str, Any], section_name: str, field: str) -> str:
+    """Return a required non-empty manuscript-config field.
+
+    Missing metadata must fail loudly: silently emitting an empty string
+    renders prose like "declares  film packages" and defeats strict hydration.
+    Extracted as a callable so the gate has a positive control.
+    """
+    raw = section.get(field)
+    if isinstance(raw, bool) or not isinstance(raw, (str, int)) or not str(raw).strip():
+        raise ValueError(f"manuscript config '{section_name}.{field}' must be a non-empty value")
+    return str(raw).strip()
+
+
 def require_surface(surface: dict[str, Any]) -> None:
     """Fail when the frozen protocol surface exposes no dataclasses.
 
@@ -156,15 +173,21 @@ def generate_variables(
     protocol_config = config.get("protocol", {})
     if not isinstance(protocol_config, dict):
         raise ValueError("manuscript config 'protocol' section must be a mapping")
+    manuscript_date = require_manuscript_date(paper)
+    title = require_config_field(paper, "paper", "title")
+    subtitle = require_config_field(paper, "paper", "subtitle")
+    version = require_config_field(paper, "paper", "version")
+    reference_film = require_config_field(protocol_config, "protocol", "reference_film")
+    film_count = require_config_field(protocol_config, "protocol", "film_count")
     surface = protocol_surface()
     if require_outputs:
         require_surface(surface)
     return {
         "BOND_IDENTITY": IDENTITY,
         "BOND_CODENAME": CODENAME,
-        "BOND_VERSION": str(paper.get("version", "")),
-        "BOND_TITLE": str(paper.get("title", "")),
-        "BOND_SUBTITLE": str(paper.get("subtitle", "")),
+        "BOND_VERSION": version,
+        "BOND_TITLE": title,
+        "BOND_SUBTITLE": subtitle,
         "BOND_NUM_DATACLASSES": str(len(surface["dataclasses"])),
         "BOND_PROTOCOL_DATACLASSES": ", ".join(surface["dataclasses"]),
         "BOND_NUM_PROVIDER_METHODS": str(len(surface["provider_methods"])),
@@ -172,10 +195,10 @@ def generate_variables(
         "BOND_NUM_CAPABILITIES": str(len(CAPABILITY_NAMES)),
         "BOND_CAPABILITIES": ", ".join(CAPABILITY_NAMES),
         "BOND_SERIALIZATION_TAG": SERIALIZATION_TAG,
-        "BOND_REFERENCE_FILM": str(protocol_config.get("reference_film", "")),
-        "BOND_NUM_FILMS": str(protocol_config.get("film_count", "")),
+        "BOND_REFERENCE_FILM": reference_film,
+        "BOND_NUM_FILMS": film_count,
         "BOND_COVERAGE_FLOOR": str(read_coverage_floor(pyproject_path)),
-        "BOND_MANUSCRIPT_DATE": require_manuscript_date(paper),
+        "BOND_MANUSCRIPT_DATE": manuscript_date,
         "PYTHON_VERSION": platform.python_version(),
     }
 
@@ -208,7 +231,7 @@ def resolve_manuscript_tree(
         text = source.read_text(encoding="utf-8")
         for token, value in variables.items():
             text = text.replace("{{" + token + "}}", value)
-        unresolved = sorted(set(_TOKEN_RE.findall(text)))
+        unresolved = sorted(set(_UNRESOLVED_TOKEN_RE.findall(text)))
         if unresolved and strict:
             raise ValueError(f"unresolved manuscript tokens in {source.name}: {unresolved}")
         sections.append((source.name, text))

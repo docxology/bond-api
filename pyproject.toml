@@ -26,6 +26,11 @@ dev = [
     "types-PyYAML>=6.0",
 ]
 
+[tool.setuptools.packages.find]
+# Explicit src-layout discovery: only `bond_api` ships as a package.
+where = ["src"]
+include = ["bond_api*"]
+
 [tool.pytest.ini_options]
 # RASP Strict Assertion: Tests must be clearly separated and structurally identifiable
 pythonpath = [".", "src"]
