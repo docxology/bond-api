@@ -24,6 +24,10 @@ from __future__ import annotations
 
 import platform
 import re
+import shutil
+import tempfile
+import tomllib
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -48,8 +52,6 @@ DEFAULT_CONFIG_PATH = DEFAULT_MANUSCRIPT_DIR / "config.yaml"
 DEFAULT_PYPROJECT_PATH = PACKAGE_ROOT / "pyproject.toml"
 
 _TOKEN_RE = re.compile(r"\{\{[A-Z0-9_]+\}\}")
-#: Matches the enforced coverage floor declared in ``[tool.coverage.report]``.
-_FAIL_UNDER_RE = re.compile(r"^\s*fail_under\s*=\s*(\d+)\s*$", re.MULTILINE)
 #: ``paper.date`` must be a plain ISO calendar date — no time, no zone, no clock.
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -78,10 +80,17 @@ def read_coverage_floor(pyproject_path: str | Path | None = None) -> int:
     path = Path(pyproject_path) if pyproject_path is not None else DEFAULT_PYPROJECT_PATH
     if not path.is_file():
         raise FileNotFoundError(f"pyproject.toml not found: {path}")
-    match = _FAIL_UNDER_RE.search(path.read_text(encoding="utf-8"))
-    if match is None:
-        raise ValueError(f"no 'fail_under' coverage gate declared in {path}")
-    return int(match.group(1))
+    try:
+        document = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"pyproject.toml is not valid TOML: {path}") from exc
+    try:
+        fail_under = document["tool"]["coverage"]["report"]["fail_under"]
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f"no 'fail_under' coverage gate declared in [tool.coverage.report] of {path}") from exc
+    if not isinstance(fail_under, int) or isinstance(fail_under, bool):
+        raise ValueError(f"'fail_under' coverage gate in [tool.coverage.report] of {path} must be an integer")
+    return fail_under
 
 
 def require_manuscript_date(paper: dict[str, Any]) -> str:
@@ -102,10 +111,16 @@ def require_manuscript_date(paper: dict[str, Any]) -> str:
     raw = paper.get("date")
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError("manuscript config 'paper.date' must be a non-empty ISO date string (YYYY-MM-DD)")
-    date = raw.strip()
-    if not _ISO_DATE_RE.match(date):
-        raise ValueError(f"manuscript config 'paper.date' must be a plain YYYY-MM-DD calendar date, got {date!r}")
-    return date
+    value = raw.strip()
+    if not _ISO_DATE_RE.match(value):
+        raise ValueError(f"manuscript config 'paper.date' must be a plain YYYY-MM-DD calendar date, got {value!r}")
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(
+            f"manuscript config 'paper.date' must be a plain YYYY-MM-DD calendar date, got {value!r}"
+        ) from exc
+    return value
 
 
 def require_surface(surface: dict[str, Any]) -> None:
@@ -179,13 +194,16 @@ def resolve_manuscript_tree(
     resolution so the manuscript can never render with raw braces, and a
     manuscript directory containing **no** sections is an error rather than a
     silent success: an empty scan set would make the unresolved-token gate
-    vacuous (nothing scanned always passes).
+    vacuous (nothing scanned always passes). Every section is validated in
+    memory before anything is written, and the completed set replaces the
+    output directory in one step, so a failed strict run leaves previous output
+    untouched.
 
     Returns the output directory and the sorted list of resolved file names.
     """
     manuscript_dir = Path(manuscript_dir) if manuscript_dir is not None else DEFAULT_MANUSCRIPT_DIR
     output_dir = Path(output_dir) if output_dir is not None else PACKAGE_ROOT / "output" / "manuscript"
-    resolved: list[str] = []
+    sections: list[tuple[str, str]] = []
     for source in sorted(manuscript_dir.glob("[0-9][0-9]_*.md")):
         text = source.read_text(encoding="utf-8")
         for token, value in variables.items():
@@ -193,9 +211,20 @@ def resolve_manuscript_tree(
         unresolved = sorted(set(_TOKEN_RE.findall(text)))
         if unresolved and strict:
             raise ValueError(f"unresolved manuscript tokens in {source.name}: {unresolved}")
-        output_dir.mkdir(parents=True, exist_ok=True)
-        (output_dir / source.name).write_text(text, encoding="utf-8")
-        resolved.append(source.name)
-    if not resolved and strict:
-        raise ValueError(f"no manuscript sections (NN_*.md) found in {manuscript_dir} — nothing to resolve")
-    return output_dir, resolved
+        sections.append((source.name, text))
+    if not sections:
+        if strict:
+            raise ValueError(f"no manuscript sections (NN_*.md) found in {manuscript_dir} — nothing to resolve")
+        return output_dir, []
+    output_dir.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{output_dir.name}.", dir=output_dir.parent))
+    try:
+        for name, text in sections:
+            (staging / name).write_text(text, encoding="utf-8")
+        if output_dir.exists():
+            shutil.rmtree(output_dir)
+        staging.replace(output_dir)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return output_dir, [name for name, _ in sections]

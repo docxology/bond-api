@@ -36,16 +36,17 @@ def main() -> int:
     variables = generate_variables(config_path=args.config)
     output_root = Path(args.output_dir) if args.output_dir else ROOT / "output"
 
-    variables_path = output_root / "data" / "manuscript_variables.json"
-    variables_path.parent.mkdir(parents=True, exist_ok=True)
-    variables_path.write_text(json.dumps(variables, sort_keys=True, indent=2), encoding="utf-8")
-
     resolve_manuscript_tree(
         variables,
         manuscript_dir=args.manuscript_dir,
         output_dir=output_root / "manuscript",
         strict=not args.allow_draft,
     )
+
+    variables_path = output_root / "data" / "manuscript_variables.json"
+    variables_path.parent.mkdir(parents=True, exist_ok=True)
+    variables_path.write_text(json.dumps(variables, sort_keys=True, indent=2), encoding="utf-8")
+
     print(f"Resolved {len(variables)} manuscript variables -> {variables_path}")
     return 0
 

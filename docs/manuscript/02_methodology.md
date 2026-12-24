@@ -68,16 +68,16 @@ directories. Per-slug failures are handled separately.
 |---|---|---|
 | An explicit search path is not an existing directory | `DiscoveryError` | `DiscoveryError` before loading |
 | Slug fails module-name validation | `DiscoveryError` | slug skipped |
-| Import raises `ImportError`, provider export is missing or is not a class, or constructor raises | `DiscoveryError` | slug skipped |
+| Import raises an exception (including `ImportError`), provider export is missing or is not a class, or constructor raises | `DiscoveryError` | slug skipped |
 | Missing provider identity cannot be set | `DiscoveryError` when setting it raises `AttributeError` | slug skipped |
 | Provider fails the structural protocol check | `DiscoveryError` | slug skipped |
 | Provider declares a film different from its slug | `DiscoveryError` (identity mismatch) | slug skipped |
 | Listing an existing directory raises `OSError` | no listing step | autodetection skips that entry |
 
-Bulk discovery catches `DiscoveryError` from each individual load. The
-loader removes the search-path entries it inserted in a `finally` block
-and tolerates an entry that is already absent. The cases are exercised in
-`tests/test_discovery.py`.
+Bulk discovery catches `DiscoveryError` from each individual load. Explicit
+search paths are placed ahead of the rest of `sys.path` in the order supplied,
+and the loader restores the original `sys.path` in a `finally` block after
+success or failure. The cases are exercised in `tests/test_discovery.py`.
 
 ## Serialization
 
