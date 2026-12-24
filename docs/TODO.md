@@ -93,10 +93,9 @@ Accepted and deliberate. Recorded here so nobody re-litigates them.
   slug in different locations requires distinct slugs. Documented at
   `src/bond_api/discovery.py:15-17`.
 - **`load_provider` mutates `sys.path` for the duration of an import** and
-  restores it in a `finally` block; a film that rewrites `sys.path` itself on
-  import is tolerated rather than treated as a discovery failure
-  (`src/bond_api/discovery.py:138-147`). This makes concurrent discovery from
-  multiple threads unsafe by construction — discovery is a startup-time
+  snapshots and restores the original list exactly in a `finally` block,
+  reverting any film-side `sys.path` changes. This makes concurrent discovery
+  from multiple threads unsafe by construction — discovery is a startup-time
   operation.
 - **Protocol objects with mutable payloads are unhashable.** Value equality,
   not dict-key semantics. Documented in `src/bond_api/protocol.py`,

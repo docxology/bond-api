@@ -20,9 +20,10 @@ These are accepted design decisions, recorded so nobody re-litigates them:
 - **`sys.modules` caches slug imports.** Two film packages sharing a slug in
   different locations cannot both load in one interpreter. Distinct slugs per
   location are required.
-- **Discovery mutates `sys.path` for the duration of an import.** It removes
-  the paths it inserted in a `finally` block. Because the path is shared
-  across threads, use discovery during startup.
+- **Discovery mutates `sys.path` for the duration of an import.** It snapshots
+  the original list and restores it exactly in a `finally` block, reverting any
+  film-side changes. Because the path is shared across threads, use discovery
+  during startup.
 - **Protocol objects that contain unhashable values are unhashable.** For
   example, an asset with a dictionary payload cannot serve as a dictionary key.
 - **`run_mission` executes `recon` but does not thread its report into

@@ -105,9 +105,9 @@ slug** containing `mission.py` that exposes a `MissionProvider` class.
   filtered out. During automatic discovery, a directory that passed path
   validation is skipped if listing it raises `OSError`.
 
-`load_provider()` removes its temporary `sys.path` additions in a
-`finally` block and tolerates an addition the imported module already
-removed. [Discovery source](../src/bond_api/discovery.py)
+`load_provider()` snapshots `sys.path` before importing and restores the
+original list exactly in a `finally` block, so any film-side `sys.path`
+changes are reverted. [Discovery source](../src/bond_api/discovery.py)
 
 ### `src/bond_api/registry.py` — holding what was found
 

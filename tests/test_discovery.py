@@ -372,18 +372,17 @@ def test_discover_skips_import_time_failure_and_keeps_valid_siblings(tmp_path: P
     assert providers["zzz_valid_import"].film == "zzz_valid_import"
 
 
-#: A real film that rewrites ``sys.path`` while being imported — the one case
-#: where discovery's path restoration finds its entry already gone.
+#: A real film that rewrites ``sys.path`` while being imported. Discovery
+#: snapshots and restores the original list, so the film's mutation is reverted.
 _PATH_MUTATING_PROVIDER = (
     "import sys\nsys.path = [entry for entry in sys.path if 'films_phi' not in entry]\n"
 ) + _UNBOUND_PROVIDER
 
 
-def test_load_provider_tolerates_film_that_rewrote_sys_path(tmp_path: Path) -> None:
-    """A film that removes our entry on import is the film's business, not a failure."""
+def test_load_provider_reverts_film_sys_path_changes(tmp_path: Path) -> None:
+    """A film that rewrites ``sys.path`` on import does not leak its mutation."""
     films_dir = _write_film(tmp_path, "phi", _PATH_MUTATING_PROVIDER)
     before = list(sys.path)
     provider = load_provider("phi", search_paths=[films_dir])
     assert provider.film == "phi"
-    assert str(films_dir) not in sys.path
-    sys.path[:] = before
+    assert sys.path == before

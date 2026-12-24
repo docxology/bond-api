@@ -1,0 +1,4 @@
+# The test suite exercises the full repository (films/, docs/manuscript/,
+# scripts/, data/), which is not part of the source distribution. Shipping
+# only the test modules produced an uncollectable suite, so prune it outright.
+prune tests

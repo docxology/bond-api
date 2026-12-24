@@ -12,12 +12,14 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from bond_api.manuscript_variables import (
     PACKAGE_ROOT,
     generate_variables,
     load_manuscript_config,
     read_coverage_floor,
+    require_config_field,
     require_manuscript_date,
     require_surface,
     resolve_manuscript_tree,
@@ -25,7 +27,9 @@ from bond_api.manuscript_variables import (
 from bond_api.protocol import protocol_surface
 from bond_api.serialization import SERIALIZATION_TAG
 
-_TOKEN_RE = re.compile(r"\{\{([A-Z0-9_]+)\}\}")
+# Match any brace expression, not just well-formed uppercase tokens, so a
+# typo'd or mixed-case token in a manuscript is reported as missing too.
+_TOKEN_RE = re.compile(r"\{\{([^{}]+)\}\}")
 
 
 def test_generate_variables_defaults() -> None:
@@ -56,7 +60,8 @@ def test_all_manuscript_tokens_are_generated() -> None:
 def test_generate_variables_custom_config(tmp_path: Path) -> None:
     config = tmp_path / "config.yaml"
     config.write_text(
-        'paper:\n  title: "Custom Title"\n  subtitle: "Custom Subtitle"\n  version: "9.9.9"\n  date: "1963-10-10"\n',
+        'paper:\n  title: "Custom Title"\n  subtitle: "Custom Subtitle"\n  version: "9.9.9"\n  date: "1963-10-10"\n'
+        'protocol:\n  reference_film: "sable"\n  film_count: 27\n',
         encoding="utf-8",
     )
     variables = generate_variables(config_path=config)
@@ -64,6 +69,47 @@ def test_generate_variables_custom_config(tmp_path: Path) -> None:
     assert variables["BOND_SUBTITLE"] == "Custom Subtitle"
     assert variables["BOND_VERSION"] == "9.9.9"
     assert variables["BOND_MANUSCRIPT_DATE"] == "1963-10-10"
+
+
+def test_example_config_hydrates_with_film_count_and_resolves_strictly(tmp_path: Path) -> None:
+    example = PACKAGE_ROOT / "docs" / "manuscript" / "config.yaml.example"
+    variables = generate_variables(config_path=example)
+    assert variables["BOND_NUM_FILMS"] == "27"
+    output_dir, resolved = resolve_manuscript_tree(variables, output_dir=tmp_path / "out")
+    assert resolved
+    assert all("{{" not in section.read_text(encoding="utf-8") for section in output_dir.glob("*.md"))
+
+
+@pytest.mark.parametrize(
+    ("section", "field"),
+    [
+        ("paper", "title"),
+        ("paper", "version"),
+        ("protocol", "reference_film"),
+        ("protocol", "film_count"),
+    ],
+)
+def test_generate_variables_rejects_missing_required_fields(tmp_path: Path, section: str, field: str) -> None:
+    document = {
+        "paper": {"title": "Title", "subtitle": "Subtitle", "version": "0.1.0", "date": "2026-08-04"},
+        "protocol": {"reference_film": "sable", "film_count": 27},
+    }
+    del document[section][field]
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump(document), encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"{section}\.{field}"):
+        generate_variables(config_path=config)
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", True])
+def test_require_config_field_rejects_empty_values(value: object) -> None:
+    with pytest.raises(ValueError, match="non-empty value"):
+        require_config_field({"field": value}, "paper", "field")
+
+
+def test_require_config_field_accepts_strings_and_ints() -> None:
+    assert require_config_field({"title": " Title "}, "paper", "title") == "Title"
+    assert require_config_field({"film_count": 27}, "protocol", "film_count") == "27"
 
 
 def test_manuscript_date_comes_from_the_committed_config() -> None:
@@ -287,6 +333,25 @@ def test_resolve_manuscript_tree_strict_rejects_unresolved(tmp_path: Path) -> No
             manuscript_dir=manuscript_dir,
             output_dir=tmp_path / "out",
         )
+
+
+@pytest.mark.parametrize(
+    "leftover",
+    ["{{bad_token}}", "{{BOND_identity}}", "{{ token-name }}", "{{not a token}}"],
+)
+def test_resolve_manuscript_tree_strict_rejects_malformed_brace_tokens(tmp_path: Path, leftover: str) -> None:
+    """Strict mode fails on any leftover brace expression, not only uppercase tokens."""
+    manuscript_dir = tmp_path / "ms"
+    manuscript_dir.mkdir()
+    (manuscript_dir / "00_abstract.md").write_text(f"Known: {{{{KNOWN}}}} and {leftover}", encoding="utf-8")
+    output_dir = tmp_path / "out"
+    with pytest.raises(ValueError, match="unresolved manuscript tokens"):
+        resolve_manuscript_tree(
+            {"KNOWN": "yes"},
+            manuscript_dir=manuscript_dir,
+            output_dir=output_dir,
+        )
+    assert not output_dir.exists()
 
 
 def test_resolve_manuscript_tree_strict_failure_leaves_output_unchanged(tmp_path: Path) -> None:
