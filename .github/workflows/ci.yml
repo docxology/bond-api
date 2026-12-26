@@ -12,13 +12,29 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: '3.12'
-      - name: Run tests
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --locked --extra dev
+      - name: Lint
+        run: uv run --no-sync ruff check src scripts tests
+      - name: Format check
+        run: uv run --no-sync ruff format --check src scripts tests
+      - name: Type check
+        run: uv run --no-sync mypy src
+      - name: Zero-mock scan
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
-          python -m pytest -q
+          if grep -rEn "unittest\.mock|MagicMock|@patch|create_autospec" tests src; then
+            echo "zero-mock policy violation" >&2
+            exit 1
+          fi
+      - name: Tests with coverage gate
+        run: uv run --no-sync pytest tests/ --cov=src --cov-fail-under=90 --cov-report=term-missing
