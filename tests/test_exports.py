@@ -52,7 +52,7 @@ def test_wildcard_import_exposes_only_all_names() -> None:
 def test_version_is_stated_once_in_pyproject() -> None:
     """pyproject declares exactly one 'version =' at project scope."""
     text = (PACKAGE_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert [l for l in text.splitlines() if l.strip().startswith("version =")]
+    assert [line for line in text.splitlines() if line.strip().startswith("version =")]
 
 
 def test_version_copies_agree_across_the_package() -> None:

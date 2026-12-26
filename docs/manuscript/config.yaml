@@ -1,3 +1,5 @@
+manuscript_dir: docs/manuscript
+
 # BOND-API Configuration — the frozen mission protocol contract for the BOND film suite
 # This file is the meta-artifact linking manuscript prose to the execution layer.
 # It is loaded by `src/bond_api/manuscript_variables.py::load_manuscript_config`
@@ -26,6 +28,7 @@ authors:
 
 # Consumed by: `infrastructure.publishing.publish_to_zenodo`
 publication:
+  release_status: "unreleased"
   github_repository: "docxology/bond-api"
   repository_url: "https://github.com/docxology/bond-api"
   journal: "BOND Suite Technical Series"
