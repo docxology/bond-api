@@ -150,7 +150,7 @@ serialization, discovery, registries, capability helpers, reference film,
 manuscript, and a zero-mock suite that clears the enforced coverage floor
 (run the gate above to see the current figure). Downstream packages — bond-coordinator,
 bond-orchestrator, bond-cli, and the film packages — code against this
-contract. Remaining integration points are tracked in [`TODO.md`](docs/TODO.md).
+contract. Remaining integration points are tracked in [the repository TODO](https://github.com/docxology/bond-api/blob/main/docs/TODO.md).
 
 ## License and citation
 
