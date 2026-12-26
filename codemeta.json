@@ -14,7 +14,7 @@
     }
   ],
   "codeRepository": "https://github.com/docxology/bond-api",
-  "dateModified": "2026-08-04",
+  "dateModified": "2026-12-26",
   "keywords": [
     "mission protocol",
     "frozen contract",
@@ -25,5 +25,6 @@
   ],
   "license": "https://spdx.org/licenses/MIT",
   "name": "BOND-API: The Frozen Mission Protocol Contract for the BOND Film Suite",
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "description": "BOND-API: the frozen mission protocol contract for the BOND film suite (Layer 1: protocol, discovery, registry, and serialization)."
 }

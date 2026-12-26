@@ -70,3 +70,6 @@ protocol:
   serialization_tag: "__bond_type__"
   # Number of BOND film packages that implement this contract (suite roster).
   film_count: 27
+
+files:
+  - standard_compliance_summary.md
