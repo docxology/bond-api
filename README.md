@@ -151,3 +151,7 @@ manuscript, and a zero-mock suite that clears the enforced coverage floor
 (run the gate above to see the current figure). Downstream packages — bond-coordinator,
 bond-orchestrator, bond-cli, and the film packages — code against this
 contract. Remaining integration points are tracked in [`TODO.md`](docs/TODO.md).
+
+## License and citation
+
+This repository is released under the [MIT License](LICENSE). Cite the frozen contract using [CITATION.cff](CITATION.cff).
