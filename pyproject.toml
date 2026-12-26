@@ -1,7 +1,7 @@
 # BOND-API Configuration — the frozen mission protocol contract for the BOND film suite
 
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
