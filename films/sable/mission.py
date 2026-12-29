@@ -27,7 +27,7 @@ from bond_api.protocol import (
 
 __all__ = ["MissionProvider"]
 
-_PACKAGE_VERSION = "0.1.0"
+_PACKAGE_VERSION = "2026.12.29"
 _SEED = 7
 
 

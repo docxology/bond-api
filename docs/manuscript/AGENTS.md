@@ -1,7 +1,7 @@
 ---
 title: "Manuscript directory: bond-api"
 type: "manuscript_guide"
-version: "0.1.0"
+version: "2026.12.29"
 ---
 
 # Manuscript (`docs/manuscript/`)

@@ -145,7 +145,8 @@ output/                Disposable generated artifacts — regenerate, never hand
 
 ## Status
 
-The protocol layer is frozen and complete for version `0.1.0`: contract,
+Development version `2026.12.29` keeps the frozen contract from
+`0.1.0`. The protocol layer includes the contract,
 serialization, discovery, registries, capability helpers, reference film,
 manuscript, and a zero-mock suite that clears the enforced coverage floor
 (run the gate above to see the current figure). Downstream packages — bond-coordinator,

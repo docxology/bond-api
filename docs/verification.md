@@ -12,7 +12,7 @@ python -m pytest -q
 | Tests | CI (`.github/workflows/ci.yml`) installs the package with development extras and runs `python -m pytest -q`. |
 | Repository standard | `scripts/check_compliance.py --root .` from the docxology public repository standard tooling |
 | Manuscript sources | every section listed in `docs/manuscript/config.yaml` exists, is non-empty, and contains no unresolved placeholders |
-| Versioning | version `0.1.0` is aligned across `pyproject.toml`, `CITATION.cff`, `CHANGELOG.md`, and package metadata where present |
+| Versioning | development version `2026.12.29` is aligned across `pyproject.toml`, `CITATION.cff`, `CHANGELOG.md`, and package metadata where present |
 
 ## Expected results
 

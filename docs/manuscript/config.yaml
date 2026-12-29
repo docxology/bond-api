@@ -10,7 +10,7 @@ paper:
   # RASP Standard: Title must be descriptive and objective
   title: "BOND-API: The Frozen Mission Protocol Contract for the BOND Film Suite"
   subtitle: "Layer 1 — protocol, discovery, registry, and serialization"
-  version: "0.1.0"
+  version: "2026.12.29"
   # Load-bearing: hydrates the BOND_MANUSCRIPT_DATE token. This is deliberately a
   # committed calendar date and NOT a clock read — `generate_variables()` reads
   # no wall clock, which is what makes regenerating `output/` byte-identical
