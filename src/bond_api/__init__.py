@@ -55,7 +55,7 @@ from bond_api.serialization import (
     to_json,
 )
 
-__version__ = "0.1.0"
+__version__ = "2026.12.29"
 
 #: Manuscript identity and codename (single source of truth: ``protocol.py``).
 MANUSCRIPT_IDENTITY = IDENTITY

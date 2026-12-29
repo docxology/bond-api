@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from bond_api import __version__
 from bond_api.manuscript_variables import (
     PACKAGE_ROOT,
     generate_variables,
@@ -36,7 +37,7 @@ def test_generate_variables_defaults() -> None:
     variables = generate_variables()
     assert variables["BOND_IDENTITY"] == "BOND-API"
     assert variables["BOND_CODENAME"] == "THE PROTOCOL"
-    assert variables["BOND_VERSION"] == "0.1.0"
+    assert variables["BOND_VERSION"] == __version__
     assert variables["BOND_NUM_DATACLASSES"] == "11"
     assert "Asset" in variables["BOND_PROTOCOL_DATACLASSES"]
     assert variables["BOND_NUM_PROVIDER_METHODS"] == "5"

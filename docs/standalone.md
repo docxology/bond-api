@@ -3,7 +3,7 @@
 ## Identity
 
 BOND-API — the frozen mission protocol contract for the BOND film suite
-(Layer 1, codename *THE PROTOCOL*). Version `0.1.0`.
+(Layer 1, codename *THE PROTOCOL*). Development version `2026.12.29`.
 
 This package ships as `docxology/bond-api` — the canonical `origin` — with
 citation sidecars (`CITATION.cff`, `.zenodo.json`, `codemeta.json`) in place.
