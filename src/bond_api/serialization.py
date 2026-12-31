@@ -179,16 +179,23 @@ def from_json(text: str, *, expected: type | None = None) -> Any:
         expected: Optional type the decoded object must be an instance of.
 
     Raises:
-        SerializationError: if the text is invalid JSON, references an unknown
-            bond type, or (when ``expected`` is given) decodes to a different
-            type.
+        SerializationError: if the text is invalid JSON, a number overflows
+            the finite float range, a bond type is unknown, or the decoded
+            type does not match ``expected``.
     """
 
     def _reject_non_finite(token: str) -> Any:
         raise SerializationError(f"non-finite literal {token!r} is not valid RFC 8259 JSON")
 
+    def _parse_float(token: str) -> float:
+        # A valid JSON number can still overflow Python's finite float range.
+        value = float(token)
+        if not math.isfinite(value):
+            raise SerializationError("JSON number exceeds the finite float range")
+        return value
+
     try:
-        data = json.loads(text, parse_constant=_reject_non_finite)
+        data = json.loads(text, parse_constant=_reject_non_finite, parse_float=_parse_float)
     except json.JSONDecodeError as exc:
         raise SerializationError(f"invalid JSON: {exc}") from exc
     obj = from_dict(data)

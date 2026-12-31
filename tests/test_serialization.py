@@ -161,6 +161,26 @@ def test_from_json_rejects_non_finite_literals() -> None:
             from_json(doc)
 
 
+@pytest.mark.parametrize(
+    "document",
+    [
+        "1e400",
+        '{"value": -1E+400}',
+        '[{"values": [1.8e308]}]',
+        '{"__bond_type__": "Asset", "kind": "k", "name": "n", "payload": {"x": -1e400}}',
+    ],
+)
+def test_from_json_rejects_float_overflow(document: str) -> None:
+    with pytest.raises(SerializationError, match="finite float range"):
+        from_json(document)
+
+
+def test_finite_exponents_and_numeric_strings_round_trip() -> None:
+    decoded = from_json('[1.7976931348623157e308, -2.5e-3, "1e400"]')
+    assert decoded == [1.7976931348623157e308, -0.0025, "1e400"]
+    assert from_json(to_json(decoded)) == decoded
+
+
 def test_provenance_rejects_non_finite_wall_time() -> None:
     """``Provenance.wall_time_s`` must be finite: inf passes the >=0 check but
     can never be serialized to RFC 8259 JSON, so it is rejected at construction."""

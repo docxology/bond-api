@@ -6,7 +6,10 @@ Unique slugs per test keep ``sys.modules`` isolation deterministic.
 
 from __future__ import annotations
 
+import importlib
+import os
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -347,6 +350,139 @@ def test_load_provider_respects_explicit_search_path_order(tmp_path: Path) -> No
 
     assert provider.film == slug
     assert getattr(provider, "origin") == "FIRST"
+
+
+@pytest.mark.parametrize("kind", ["regular", "namespace"])
+def test_explicit_search_rejects_a_cached_provider_from_another_root(tmp_path: Path, kind: str) -> None:
+    slug = f"cached_{kind}_film"
+    first = _write_slug_dir(tmp_path / "first", slug, _tagged_provider(slug, "FIRST"))
+    second = _write_slug_dir(tmp_path / "second", slug, _tagged_provider(slug, "SECOND"))
+    if kind == "regular":
+        for root in (first, second):
+            (root / slug / "__init__.py").touch()
+
+    before = list(sys.path)
+    try:
+        original = load_provider(slug, search_paths=[first])
+        assert getattr(original, "origin") == "FIRST"
+        for paths in ([second], [second, first], [tmp_path]):
+            with pytest.raises(DiscoveryError, match="cached"):
+                load_provider(slug, search_paths=paths)
+            assert sys.path == before
+        assert discover(search_paths=[second]) == {}
+        alias = first / ".." / first.name
+        assert isinstance(load_provider(slug, search_paths=[alias, second]), type(original))
+        assert isinstance(load_provider(slug), type(original))
+    finally:
+        sys.modules.pop(f"{slug}.mission", None)
+        sys.modules.pop(slug, None)
+
+
+def test_cached_package_alone_cannot_redirect_a_fresh_mission_import(tmp_path: Path) -> None:
+    slug = "cached_parent_film"
+    first = _write_slug_dir(tmp_path / "first", slug, _tagged_provider(slug, "FIRST"))
+    second = _write_slug_dir(tmp_path / "second", slug, _tagged_provider(slug, "SECOND"))
+    for root in (first, second):
+        (root / slug / "__init__.py").touch()
+    before = list(sys.path)
+    try:
+        sys.path.insert(0, str(first))
+        importlib.import_module(slug)
+        sys.path[:] = before
+        assert slug in sys.modules and f"{slug}.mission" not in sys.modules
+        with pytest.raises(DiscoveryError, match="cached"):
+            load_provider(slug, search_paths=[second])
+        assert f"{slug}.mission" not in sys.modules
+        assert getattr(load_provider(slug, search_paths=[first]), "origin") == "FIRST"
+    finally:
+        sys.path[:] = before
+        sys.modules.pop(f"{slug}.mission", None)
+        sys.modules.pop(slug, None)
+
+
+@pytest.mark.parametrize("kind", ["regular", "namespace"])
+def test_explicit_relative_search_paths_follow_the_working_directory(tmp_path: Path, kind: str) -> None:
+    slug = f"relative_{kind}_film"
+    first_cwd = tmp_path / "first_cwd"
+    second_cwd = tmp_path / "second_cwd"
+    for base, origin in ((first_cwd, "FIRST"), (second_cwd, "SECOND")):
+        root = _write_slug_dir(base / "films", slug, _tagged_provider(slug, origin))
+        if kind == "regular":
+            (root / slug / "__init__.py").touch()
+
+    before_sys_path = list(sys.path)
+    before_cwd = Path.cwd()
+    try:
+        os.chdir(first_cwd)
+        original = load_provider(slug, search_paths=["films"])
+        assert getattr(original, "origin") == "FIRST"
+        assert sys.path == before_sys_path
+
+        os.chdir(second_cwd)
+        with pytest.raises(DiscoveryError, match="cached"):
+            load_provider(slug, search_paths=["films"])
+        assert sys.path == before_sys_path
+        assert discover(search_paths=["films"]) == {}
+        assert sys.path == before_sys_path
+
+        sys.modules.pop(f"{slug}.mission", None)
+        sys.modules.pop(slug, None)
+        fresh = load_provider(slug, search_paths=["films"])
+        assert getattr(fresh, "origin") == "SECOND"
+        assert sys.path == before_sys_path
+    finally:
+        os.chdir(before_cwd)
+        sys.path[:] = before_sys_path
+        sys.modules.pop(f"{slug}.mission", None)
+        sys.modules.pop(slug, None)
+
+
+@pytest.mark.parametrize("kind", ["regular", "namespace"])
+def test_explicit_search_rejects_a_retargeted_symlink_root(tmp_path: Path, kind: str) -> None:
+    slug = f"symlink_{kind}_film"
+    first = _write_slug_dir(tmp_path / "real_first", slug, _tagged_provider(slug, "FIRST"))
+    second = _write_slug_dir(tmp_path / "real_second", slug, _tagged_provider(slug, "SECOND"))
+    if kind == "regular":
+        for root in (first, second):
+            (root / slug / "__init__.py").touch()
+    alias = tmp_path / "alias"
+    alias.symlink_to(first, target_is_directory=True)
+
+    before_sys_path = list(sys.path)
+    try:
+        original = load_provider(slug, search_paths=[alias])
+        assert getattr(original, "origin") == "FIRST"
+        alias.unlink()
+        alias.symlink_to(second, target_is_directory=True)
+        with pytest.raises(DiscoveryError, match="cached"):
+            load_provider(slug, search_paths=[alias])
+        assert sys.path == before_sys_path
+
+        sys.modules.pop(f"{slug}.mission", None)
+        sys.modules.pop(slug, None)
+        fresh = load_provider(slug, search_paths=[alias])
+        assert getattr(fresh, "origin") == "SECOND"
+        assert sys.path == before_sys_path
+    finally:
+        sys.path[:] = before_sys_path
+        sys.modules.pop(f"{slug}.mission", None)
+        sys.modules.pop(slug, None)
+
+
+def test_explicit_search_rejects_a_cached_module_without_a_spec(tmp_path: Path) -> None:
+    slug = "missing_spec_film"
+    root = _write_slug_dir(tmp_path / "films", slug, _tagged_provider(slug, "ROOT"))
+    (root / slug / "__init__.py").touch()
+    before_sys_path = list(sys.path)
+    sys.modules[slug] = types.ModuleType(slug)
+    try:
+        with pytest.raises(DiscoveryError, match="cached"):
+            load_provider(slug, search_paths=[root])
+        assert sys.path == before_sys_path
+    finally:
+        sys.modules.pop(slug, None)
+        sys.modules.pop(f"{slug}.mission", None)
+        sys.path[:] = before_sys_path
 
 
 def test_load_provider_wraps_import_time_exception_and_restores_sys_path(tmp_path: Path) -> None:

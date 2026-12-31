@@ -52,11 +52,14 @@ does not validate call signatures or return values.
 ## Discovery
 
 `load_provider(slug, search_paths=...)` imports `<slug>.mission` using
-Python's import mechanism and the given search paths.
-`discover(slugs=..., search_paths=...)` accepts an explicit slug list or
-autodetects candidates from top-level directories containing `mission.py`.
-The manuscript configuration declares a suite count of {{BOND_NUM_FILMS}};
-discovery returns the providers found in the current environment.
+Python's import mechanism and the given search paths. Explicit paths are
+resolved to absolute locations before lookup and import. A cached package or
+mission module from a different location raises `DiscoveryError` rather than
+being reused. `discover(slugs=..., search_paths=...)` accepts an explicit slug
+list or autodetects candidates from top-level directories containing
+`mission.py`. The manuscript configuration declares a suite count of
+{{BOND_NUM_FILMS}}; discovery returns the providers found in the current
+environment.
 
 ### Failure semantics
 
@@ -68,6 +71,7 @@ directories. Per-slug failures are handled separately.
 |---|---|---|
 | An explicit search path is not an existing directory | `DiscoveryError` | `DiscoveryError` before loading |
 | Slug fails module-name validation | `DiscoveryError` | slug skipped |
+| Cached package or mission module comes from a different location | `DiscoveryError` | slug skipped |
 | Import raises an exception (including `ImportError`), provider export is missing or is not a class, or constructor raises | `DiscoveryError` | slug skipped |
 | Missing provider identity cannot be set | `DiscoveryError` when setting it raises `AttributeError` | slug skipped |
 | Provider fails the structural protocol check | `DiscoveryError` | slug skipped |
@@ -77,7 +81,10 @@ directories. Per-slug failures are handled separately.
 Bulk discovery catches `DiscoveryError` from each individual load. Explicit
 search paths are placed ahead of the rest of `sys.path` in the order supplied,
 and the loader restores the original `sys.path` in a `finally` block after
-success or failure. The cases are exercised in `tests/test_discovery.py`.
+success or failure. Because explicit roots are resolved per call, changing the
+working directory or a symlink target changes the requested root and conflicts
+with cached imports from the previous one. The cases are exercised in
+`tests/test_discovery.py`.
 
 ## Serialization
 
@@ -87,8 +94,8 @@ key `{{BOND_SERIALIZATION_TAG}}`, preserving that type information when
 decoded. Ordinary payload dictionaries use string keys and cannot use
 the reserved key. The encoder raises `SerializationError` for unsupported
 values, including non-finite floats and other dataclass types. Output is
-key-sorted with fixed indentation. Decode also checks the tag and
-constructs records through their field validation.
+key-sorted with fixed indentation. The decoder rejects numbers that overflow
+the finite float range, checks the tag and runs record field validation.
 
 ## Registries
 

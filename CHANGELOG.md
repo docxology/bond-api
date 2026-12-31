@@ -6,6 +6,14 @@ All notable changes to `bond-api` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Explicit provider searches resolve directories to absolute locations and
+  reject cached packages or mission modules that conflict with the requested
+  search order, including when relative or symlinked roots move between calls.
+- `from_json` raises `SerializationError` when a number overflows the finite
+  float range, including in nested payloads.
+
 ## [2026.12.29] (planned)
 
 ### Changed

@@ -75,7 +75,8 @@ handlers are outside the wire domain.
   that representation. `to_json` accepts the full encodable domain and emits
   sorted keys with fixed indentation.
 - `from_json(text, expected=Type)` checks the decoded value with `isinstance`.
-  It rejects invalid JSON, including explicit non-finite literals.
+  It rejects explicit non-finite literals and numbers that overflow Python's
+  finite float range, even inside nested payloads.
 - Tuple and list tags preserve container types. The decoder rejects unknown
   tags, malformed tagged containers, and missing declared fields.
   Protocol constructors run when records are decoded. Constructor validation
@@ -91,11 +92,15 @@ slug** containing `mission.py` that exposes a `MissionProvider` class.
 
 - `load_provider(slug, search_paths=...)` validates the slug and paths before
   importing and constructing the selected provider. Explicit `search_paths`
-  are placed ahead of the rest of `sys.path` in their supplied order, and
-  `sys.path` is restored exactly afterward. It binds a missing `film` value to
-  the slug before checking the structural protocol, and rejects a conflicting
-  declaration. It reports discovery failures as `DiscoveryError`, including
-  import-time exceptions, so one broken film cannot abort bulk discovery.
+  are resolved to absolute locations once per call, placed ahead of the rest of
+  `sys.path` in their supplied order, and `sys.path` is restored exactly
+  afterward. Before reusing a cached package or mission module, an explicit
+  search checks its origin against a fresh lookup on the resolved paths. A
+  conflict raises `DiscoveryError` and leaves the cache intact. It binds a
+  missing `film` value to the slug before checking the structural protocol, and
+  rejects a conflicting declaration. It reports discovery failures as
+  `DiscoveryError`, including import-time exceptions, so one broken film cannot
+  abort bulk discovery.
 - `discover(slugs=..., search_paths=...)` validates paths before loading any
   provider. It iterates the supplied slugs or scans for directories
   containing `mission.py` and tries the sorted candidates. It skips
