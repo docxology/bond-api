@@ -12,9 +12,9 @@ a ``MissionProvider`` class that satisfies the BOND-API protocol:
   containing ``mission.py``) and returns every provider it can load, skipping
   un-discoverable slugs — bulk discovery must never crash the suite.
 
-Slug imports are cached in ``sys.modules`` like any Python import; callers
-that host multiple packages under the same slug in different locations must
-use distinct slugs per location.
+Slug imports are cached in ``sys.modules``. Explicit searches reject cached
+imports from a different location. Use distinct slugs to host multiple
+packages in one interpreter.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import os
 import re
 import sys
 from collections.abc import Iterable
+from importlib.machinery import ModuleSpec, PathFinder
 from pathlib import Path
 from typing import Any
 
@@ -42,18 +43,22 @@ class DiscoveryError(RuntimeError):
 def _resolve_search_paths(search_paths: Iterable[str | os.PathLike[str]] | None) -> list[str]:
     """Resolve explicit search paths, validating they exist; default to ``sys.path``.
 
-    For the default (``sys.path``) case, non-directory entries — stale paths,
-    zip imports, files — are skipped rather than fatal: the interpreter's own
-    path list is not something a caller should have to curate.
+    Explicit paths are converted to absolute locations once per call so
+    scanning, cached-origin checks and imports all use the same roots, even
+    when a relative path or symlink target changes between calls. For the
+    default (``sys.path``) case, non-directory entries — stale paths, zip
+    imports, files — are skipped rather than fatal: the interpreter's own path
+    list is not something a caller should have to curate.
     """
     if search_paths is None:
         return [entry for entry in sys.path if entry and Path(entry).is_dir()]
     resolved: list[str] = []
     for raw in search_paths:
         path = os.fspath(raw)
-        if not Path(path).is_dir():
+        candidate = Path(path)
+        if not candidate.is_dir():
             raise DiscoveryError(f"search path is not an existing directory: {path!r}")
-        resolved.append(path)
+        resolved.append(str(candidate.resolve()))
     return resolved
 
 
@@ -79,6 +84,33 @@ def _candidate_slugs(search_paths: list[str]) -> list[str]:
     return sorted(candidates)
 
 
+def _origin(spec: ModuleSpec) -> Path | None:
+    """Normalize aliases of a file, preserving the absence of a namespace package's origin."""
+    return Path(spec.origin).resolve() if spec.origin is not None else None
+
+
+def _check_cached_origins(slug: str) -> None:
+    """Check both import levels against a fresh lookup on the active search path."""
+    name = f"{slug}.mission"
+    if slug not in sys.modules and name not in sys.modules:
+        return
+
+    # PathFinder bypasses sys.modules. Explicit roots are absolute before this
+    # lookup, so a relative path cannot reuse a finder cached for another
+    # directory. A cached parent's __path__ can itself point at the old root,
+    # even when its mission has never been imported.
+    package = PathFinder.find_spec(slug)
+    locations = package.submodule_search_locations if package is not None else None
+    mission = PathFinder.find_spec(name, locations) if locations is not None else None
+    for key, expected in ((slug, package), (name, mission)):
+        cached = sys.modules.get(key)
+        if cached is None:
+            continue
+        loaded = cached.__spec__
+        if loaded is None or expected is None or _origin(loaded) != _origin(expected):
+            raise ImportError(f"cached {key!r} conflicts with the requested search paths")
+
+
 def load_provider(
     slug: str,
     *,
@@ -89,11 +121,13 @@ def load_provider(
     Args:
         slug: The film slug (importable module name).
         search_paths: Directories to search, in order; defaults to ``sys.path``.
+            Explicit directories are resolved to absolute locations before use.
 
     Raises:
-        DiscoveryError: if the slug is invalid, the package is missing or
-            malformed, its provider fails to instantiate or satisfy the
-            protocol, or its declared film identity mismatches the slug.
+        DiscoveryError: if the slug is invalid, a cached import conflicts with
+            explicit search paths, the package is missing or malformed, its
+            provider fails to instantiate or satisfy the protocol, or its
+            declared film identity mismatches the slug.
     """
     _validate_slug(slug)
     explicit_search_paths = search_paths is not None
@@ -106,6 +140,8 @@ def load_provider(
         sys.path[:] = list(paths) + [entry for entry in sys.path if entry not in paths]
     try:
         try:
+            if explicit_search_paths:
+                _check_cached_origins(slug)
             mission_module = importlib.import_module(f"{slug}.mission")
         except ImportError as exc:
             raise DiscoveryError(f"film package {slug!r} is not discoverable: {exc}") from exc

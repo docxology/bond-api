@@ -17,9 +17,12 @@ These are accepted design decisions, recorded so nobody re-litigates them:
   entry point is `load_provider`, which raises. A caller who passes a
   typo'd slug to `discover` gets silence, not an error; both sides are pinned
   by `tests/test_discovery.py`.
-- **`sys.modules` caches slug imports.** Two film packages sharing a slug in
-  different locations cannot both load in one interpreter. Distinct slugs per
-  location are required.
+- **`sys.modules` caches slug imports.** When an explicit search resolves to a
+  different package or mission module location, `load_provider` raises
+  `DiscoveryError` and leaves the cache intact. Use distinct slugs to load both
+  packages in one interpreter. Explicit roots are resolved to absolute
+  locations per call, so a relative path follows the current working directory
+  and retargeting a symlink changes the requested root.
 - **Discovery mutates `sys.path` for the duration of an import.** It snapshots
   the original list and restores it exactly in a `finally` block, reverting any
   film-side changes. Because the path is shared across threads, use discovery
@@ -50,7 +53,8 @@ tightened validation of the existing record and wire formats.
   nonnegative non-boolean integer `seed`, and a finite nonnegative
   `wall_time_s` supplied as a non-boolean integer or float. The encoder
   separately rejects non-finite floats in any encoded value, including
-  nested payloads. `from_json` rejects bare `NaN` and infinity literals.
+  nested payloads. `from_json` rejects bare `NaN` and infinity literals as well
+  as numeric exponents that produce infinity.
 - **The wire key and its tag values have different roles.** Ordinary payload
   dictionaries use string keys and cannot use `{{BOND_SERIALIZATION_TAG}}`.
   In a tagged wire object the reserved key must hold a recognized string tag
